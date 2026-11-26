@@ -34,6 +34,15 @@ class ComparisonResult:
         """Rows that are not a clean match."""
         return self.rows[self.rows["status"] != MATCH].reset_index(drop=True)
 
+    def issue_counts(self, by: str) -> pd.DataFrame:
+        """Issue rows per value of `by`, one column per status (for charts)."""
+        issues = self.issues()
+        table = issues.pivot_table(index=by, columns="status", values=self.keys[0], aggfunc="count", fill_value=0)
+        for s in (MISMATCH, MISSING, EXTRA):
+            if s not in table.columns:
+                table[s] = 0
+        return table[[MISMATCH, MISSING, EXTRA]].astype(int)
+
 
 def _normalise_keys(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
     # Migrations often change key types (e.g. 2025 vs "2025"), so compare keys as trimmed text.

@@ -5,96 +5,206 @@ import pandas as pd
 import streamlit as st
 
 from validator.compare import EXTRA, MISMATCH, MISSING, compare_reports
+from validator.entitlements import check_entitlements, sample_entitlement_case, summary_frame
 from validator.explain import ai_explanation, build_findings, to_markdown
 from validator.sample_data import KEYS, make_reports
+from validator.sources import databricks_settings, excel_sheets, read_databricks_table, read_table_file
 
 st.set_page_config(page_title="Report Migration Validator", page_icon="✅", layout="wide")
-st.title("AI Report Migration Validator")
-st.caption(
-    "Compare a legacy report with its migrated version (for example, after moving it to Databricks). "
-    "Every key is checked, differences are grouped into findings, and Claude can explain the likely root causes."
-)
 
-with st.sidebar:
-    st.header("1. Reports")
-    source = st.radio("Data", ["Sample sales report", "Upload my CSVs"], label_visibility="collapsed")
+STATUS_LABELS = {MISMATCH: "Mismatch", MISSING: "Missing in migrated", EXTRA: "Extra in migrated"}
+# Categorical slots 1-3 of the validated chart palette (blue, orange, aqua).
+STATUS_COLORS = ["#257de0", "#f47230", "#00b894"]
+
+
+def load_file(label: str, key: str) -> pd.DataFrame | None:
+    f = st.file_uploader(label, type=["csv", "xlsx", "xlsm", "xls"], key=key)
+    if not f:
+        return None
+    sheet = 0
+    if f.name.lower().endswith((".xlsx", ".xlsm", ".xls")):
+        sheets = excel_sheets(f)
+        if len(sheets) > 1:
+            sheet = st.selectbox(f"Sheet ({f.name})", sheets, key=f"{key}_sheet")
+        f.seek(0)
+    return read_table_file(f, name=f.name, sheet=sheet)
+
+
+@st.cache_data(ttl=600, show_spinner="Reading from Databricks...")
+def load_databricks(table: str, host: str, path: str, token: str, limit: int) -> pd.DataFrame:
+    return read_databricks_table(table, host, path, token, limit=limit or None)
+
+
+def pick_source(prefix: str):
+    """Sidebar data-source picker. Returns (legacy, migrated, default_keys) or stops the page."""
+    source = st.radio("Data", ["Sample sales report", "Upload files (CSV/Excel)", "Databricks tables"],
+                      key=f"{prefix}_src", label_visibility="collapsed")
     if source == "Sample sales report":
         legacy, migrated = make_reports()
-        default_keys = KEYS
         st.info("Sample has 4 planted defects: missing rows, an 18% revenue uplift, "
                 "name formatting drift and leaked test rows.")
+        return legacy, migrated, KEYS
+    if source == "Upload files (CSV/Excel)":
+        legacy = load_file("Legacy report", f"{prefix}_l")
+        migrated = load_file("Migrated report", f"{prefix}_m")
     else:
-        lf = st.file_uploader("Legacy report (CSV)", type="csv")
-        mf = st.file_uploader("Migrated report (CSV)", type="csv")
-        if not (lf and mf):
+        env = databricks_settings()
+        host = st.text_input("Server hostname", env["server_hostname"], placeholder="adb-123.4.azuredatabricks.net")
+        path = st.text_input("HTTP path", env["http_path"], placeholder="/sql/1.0/warehouses/abc123")
+        token = st.text_input("Access token", env["access_token"], type="password")
+        lt = st.text_input("Legacy table", placeholder="catalog.schema.legacy_report")
+        mt = st.text_input("Migrated table", placeholder="catalog.schema.migrated_report")
+        limit = st.number_input("Row limit (0 = all)", min_value=0, value=0, step=10000)
+        st.caption("Tip: set DATABRICKS_SERVER_HOSTNAME, DATABRICKS_HTTP_PATH and DATABRICKS_TOKEN to prefill these.")
+        if not (st.button("Load tables", type="primary") or st.session_state.get("db_loaded")):
             st.stop()
-        legacy, migrated = pd.read_csv(lf), pd.read_csv(mf)
-        default_keys = [c for c in legacy.columns if not pd.api.types.is_numeric_dtype(legacy[c])][:3]
+        try:
+            legacy = load_databricks(lt, host, path, token, int(limit))
+            migrated = load_databricks(mt, host, path, token, int(limit))
+            st.session_state["db_loaded"] = True
+        except Exception as e:  # surface connection/permission errors in the UI
+            st.session_state["db_loaded"] = False
+            st.error(f"Could not read from Databricks: {e}")
+            st.stop()
+    if legacy is None or migrated is None:
+        st.stop()
+    default_keys = [c for c in legacy.columns if not pd.api.types.is_numeric_dtype(legacy[c])][:3]
+    return legacy, migrated, default_keys
 
-    st.header("2. Settings")
-    shared = [c for c in legacy.columns if c in migrated.columns]
-    keys = st.multiselect("Key columns (identify one row)", shared, default=[k for k in default_keys if k in shared])
-    numeric = [c for c in shared if c not in keys and pd.api.types.is_numeric_dtype(legacy[c])]
-    measures = st.multiselect("Numeric measures", numeric, default=numeric)
-    tol = st.number_input("Tolerance for numbers", min_value=0.0, value=0.01, step=0.01, format="%.4f")
 
-if not keys:
-    st.warning("Choose at least one key column.")
-    st.stop()
+st.title("AI Report Migration Validator")
+st.caption(
+    "Check that a migrated report (for example, rebuilt on Databricks) matches the legacy report, "
+    "and that every role sees only the rows it is entitled to."
+)
+tab_compare, tab_ent = st.tabs(["Report comparison", "Entitlement test"])
 
-try:
-    result = compare_reports(legacy, migrated, keys, measures, abs_tol=tol)
-except ValueError as e:
-    st.error(str(e))
-    st.stop()
-findings = build_findings(result)
-s = result.summary
+# ---------------------------------------------------------------- comparison
+with tab_compare:
+    with st.sidebar:
+        st.header("Reports")
+        legacy, migrated, default_keys = pick_source("cmp")
+        st.header("Settings")
+        shared = [c for c in legacy.columns if c in migrated.columns]
+        keys = st.multiselect("Key columns (identify one row)", shared,
+                              default=[k for k in default_keys if k in shared])
+        numeric = [c for c in shared if c not in keys and pd.api.types.is_numeric_dtype(legacy[c])]
+        measures = st.multiselect("Numeric measures", numeric, default=numeric)
+        tol = st.number_input("Tolerance for numbers", min_value=0.0, value=0.01, step=0.01, format="%.4f")
 
-if s["passed"]:
-    st.success(f"PASS - all {s['compared_keys']} keys match within tolerance.")
-else:
-    st.error(f"FAIL - {s['compared_keys'] - s['matched']} of {s['compared_keys']} keys need attention.")
+    if not keys:
+        st.warning("Choose at least one key column in the sidebar.")
+    else:
+        try:
+            result = compare_reports(legacy, migrated, keys, measures, abs_tol=tol)
+        except ValueError as e:
+            st.error(str(e))
+            result = None
 
-c = st.columns(5)
-c[0].metric("Match rate", f"{s['match_rate_pct']}%")
-c[1].metric("Matched", s["matched"])
-c[2].metric("Mismatched", s["mismatched"])
-c[3].metric("Missing in migrated", s["missing_in_migrated"])
-c[4].metric("Extra in migrated", s["extra_in_migrated"])
+        if result is not None:
+            findings = build_findings(result)
+            s = result.summary
+            if s["passed"]:
+                st.success(f"PASS - all {s['compared_keys']} keys match within tolerance.")
+            else:
+                st.error(f"FAIL - {s['compared_keys'] - s['matched']} of {s['compared_keys']} keys need attention.")
 
-left, right = st.columns([3, 2])
-with left:
-    st.subheader("Findings")
-    icon = {"high": "🔴", "medium": "🟠", "info": "🔵"}
-    for f in findings:
-        st.markdown(f"{icon[f['severity']]} **{f['title']}** - {f['detail']}")
-with right:
-    st.subheader("Totals")
-    st.dataframe(result.measure_totals, hide_index=True, width="stretch")
+            c = st.columns(5)
+            c[0].metric("Match rate", f"{s['match_rate_pct']}%")
+            c[1].metric("Matched", s["matched"])
+            c[2].metric("Mismatched", s["mismatched"])
+            c[3].metric("Missing in migrated", s["missing_in_migrated"])
+            c[4].metric("Extra in migrated", s["extra_in_migrated"])
 
-st.subheader("AI review")
-if st.button("Explain with Claude", type="primary", disabled=s["passed"]):
-    with st.spinner("Asking Claude for likely root causes..."):
-        text, err = ai_explanation(result, findings)
-    st.session_state["ai"] = (text, err)
-text, err = st.session_state.get("ai", (None, None))
-if err:
-    st.info(f"{err} The rule-based findings above still apply.")
-elif text:
-    st.markdown(text)
+            left, right = st.columns([3, 2])
+            with left:
+                st.subheader("Findings")
+                icon = {"high": "🔴 High", "medium": "🟠 Medium", "info": "🔵 Info"}
+                for f in findings:
+                    st.markdown(f"{icon[f['severity']]} · **{f['title']}** - {f['detail']}")
+            with right:
+                st.subheader("Totals")
+                st.dataframe(result.measure_totals, hide_index=True, width="stretch")
 
-st.subheader("Rows to review")
-issues = result.issues()
-labels = {MISMATCH: "Mismatch", MISSING: "Missing in migrated", EXTRA: "Extra in migrated"}
-pick = st.multiselect("Show", list(labels), default=list(labels), format_func=labels.get)
-show = issues[issues["status"].isin(pick)]
-cols = keys + ["status", "mismatched_columns"] + [
-    f"{m}_{side}" for m in result.measures + result.attributes for side in ("legacy", "migrated")
-]
-st.dataframe(show[[c for c in cols if c in show.columns]], hide_index=True, width="stretch")
+            if not s["passed"]:
+                st.subheader("Where are the problems?")
+                dim = st.selectbox("Group issues by", keys, index=min(1, len(keys) - 1))
+                counts = result.issue_counts(dim).rename(columns=STATUS_LABELS)
+                st.bar_chart(counts, color=STATUS_COLORS, x_label=dim, y_label="Rows with issues",
+                             stack=True, height=320)
+                with st.expander("Chart data as a table"):
+                    st.dataframe(counts, width="stretch")
 
-d1, d2 = st.columns(2)
-d1.download_button("Download report (Markdown)", to_markdown(result, findings, text),
-                   file_name="validation_report.md", mime="text/markdown")
-d2.download_button("Download rows to review (CSV)", issues.to_csv(index=False),
-                   file_name="rows_to_review.csv", mime="text/csv")
+            st.subheader("AI review")
+            if st.button("Explain with Claude", type="primary", disabled=s["passed"]):
+                with st.spinner("Asking Claude for likely root causes..."):
+                    st.session_state["ai"] = ai_explanation(result, findings)
+            text, err = st.session_state.get("ai", (None, None))
+            if err:
+                st.info(f"{err} The rule-based findings above still apply.")
+            elif text:
+                st.markdown(text)
+
+            st.subheader("Rows to review")
+            issues = result.issues()
+            pick = st.multiselect("Show", list(STATUS_LABELS), default=list(STATUS_LABELS),
+                                  format_func=STATUS_LABELS.get)
+            show = issues[issues["status"].isin(pick)]
+            cols = keys + ["status", "mismatched_columns"] + [
+                f"{m}_{side}" for m in result.measures + result.attributes for side in ("legacy", "migrated")
+            ]
+            st.dataframe(show[[c for c in cols if c in show.columns]], hide_index=True, width="stretch")
+
+            d1, d2 = st.columns(2)
+            d1.download_button("Download report (Markdown)", to_markdown(result, findings, text),
+                               file_name="validation_report.md", mime="text/markdown")
+            d2.download_button("Download rows to review (CSV)", issues.to_csv(index=False),
+                               file_name="rows_to_review.csv", mime="text/csv")
+
+# ---------------------------------------------------------------- entitlements
+with tab_ent:
+    st.markdown(
+        "Run the report **as each role** (for example, as test users with different row filters), "
+        "then check that every role sees **exactly** the rows its access rule allows - "
+        "no leaked rows (security defect) and no missing rows (over-restriction)."
+    )
+    mode = st.radio("Data", ["Sample (3 roles, 2 planted defects)", "Upload files"], horizontal=True)
+    if mode.startswith("Sample"):
+        full, rules, outputs = sample_entitlement_case()
+        ent_keys = KEYS
+    else:
+        st.caption("Rules file columns: role, column, allowed_value (use * for all values). "
+                   "Name each role's file after the role, e.g. north_manager.csv.")
+        full = load_file("Full report (as an admin sees it)", "ent_full")
+        rules = load_file("Access rules", "ent_rules")
+        role_files = st.file_uploader("Report as each role sees it (one file per role)",
+                                      type=["csv", "xlsx"], accept_multiple_files=True, key="ent_roles")
+        if full is None or rules is None or not role_files:
+            st.stop()
+        outputs = {f.name.rsplit(".", 1)[0]: read_table_file(f, name=f.name) for f in role_files}
+        ent_keys = st.multiselect("Key columns", list(full.columns),
+                                  default=[c for c in full.columns if not pd.api.types.is_numeric_dtype(full[c])][:3])
+        if not ent_keys:
+            st.stop()
+
+    try:
+        results = check_entitlements(full, outputs, rules, ent_keys)
+    except ValueError as e:
+        st.error(str(e))
+        st.stop()
+
+    failed = [r for r in results if not r.passed]
+    if failed:
+        st.error(f"FAIL - {len(failed)} of {len(results)} roles see the wrong rows.")
+    else:
+        st.success(f"PASS - all {len(results)} roles see exactly their entitled rows.")
+    st.dataframe(summary_frame(results), hide_index=True, width="stretch")
+
+    for r in failed:
+        with st.expander(f"{r.role}: {len(r.leaked)} leaked, {len(r.missing)} missing", expanded=True):
+            if not r.leaked.empty:
+                st.markdown(f"**Leaked rows** - returned to `{r.role}` but not allowed by *{r.rule_text}*:")
+                st.dataframe(r.leaked, hide_index=True, width="stretch")
+            if not r.missing.empty:
+                st.markdown(f"**Missing rows** - allowed by *{r.rule_text}* but not returned:")
+                st.dataframe(r.missing, hide_index=True, width="stretch")

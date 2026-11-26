@@ -1,5 +1,7 @@
 # AI Report Migration Validator
 
+[![tests](https://github.com/Srushti-4/report-migration-validator/actions/workflows/tests.yml/badge.svg)](https://github.com/Srushti-4/report-migration-validator/actions/workflows/tests.yml)
+
 Validate that a report rebuilt on a new platform (for example, migrated to **Databricks**) still produces the same numbers as the legacy report — and get a plain-English explanation of anything that changed.
 
 Built from real report-migration testing work: instead of eyeballing two spreadsheets, the validator checks **every key**, groups the differences into findings, and uses **Claude** to suggest likely root causes and the next checks to run.
@@ -15,6 +17,13 @@ Built from real report-migration testing work: instead of eyeballing two spreads
 | Text drift | *owner differs only in case/whitespace — formatting, not data* |
 | Totals | *Total cost changed -5.42%* |
 
+**Entitlement testing** (row-level access): run the report as each role and confirm every role sees exactly its allowed rows.
+
+| Check | Example finding |
+|---|---|
+| Leaked rows | *south_manager sees 5 East rows - row filter defect* |
+| Missing rows | *finance is missing all 20 rows for 2025-06 - over-restrictive filter* |
+
 Every key gets a status: `match`, `mismatch`, `missing_in_migrated` or `extra_in_migrated`. Numbers are compared with a configurable tolerance. Key type changes (`2025` vs `"2025"`) are not reported as false mismatches.
 
 ## How it works
@@ -27,10 +36,12 @@ migrated report┘    + tolerance checks     └─> Claude review: verdict, lik
 
 - `validator/compare.py` — comparison engine (pandas)
 - `validator/explain.py` — rule-based findings, Markdown report, optional Claude review (`claude-opus-5-5`)
-- `app.py` — Streamlit web app (sample data or upload your own CSVs)
+- `validator/sources.py` — load CSV, Excel (any sheet) or a Databricks table via a SQL warehouse
+- `validator/entitlements.py` — row-level access tests per role
+- `app.py` — Streamlit web app: comparison + entitlement tabs, issue charts, downloads
 - `validator/cli.py` — command line, exits 1 on FAIL so it can gate a CI/CD job
 - `databricks/validate_report_migration.py` — PySpark notebook for full-size tables, writes a Delta results table
-- `tests/` — pytest suite
+- `tests/` — pytest suite, run on every push by GitHub Actions (`.github/workflows/tests.yml`)
 
 ## Run it
 
@@ -49,6 +60,18 @@ Your own reports:
 ```bash
 python -m validator.cli --legacy legacy.csv --migrated migrated.csv --keys month,region,product --out report.md
 ```
+
+### Read straight from Databricks
+
+In the app choose **Databricks tables**, or set these and they are prefilled:
+
+```bash
+set DATABRICKS_SERVER_HOSTNAME=adb-1234567890.12.azuredatabricks.net
+set DATABRICKS_HTTP_PATH=/sql/1.0/warehouses/abc123
+set DATABRICKS_TOKEN=dapi...
+```
+
+The warehouse's *Connection details* tab shows the hostname and HTTP path; create a token under *User settings -> Developer*. Table names are validated, so they can't carry SQL.
 
 ### AI review (optional)
 
@@ -71,4 +94,4 @@ Import `databricks/validate_report_migration.py` as a notebook (works on Databri
 
 ## Tech
 
-Python · pandas · PySpark · Databricks · Delta Lake · Streamlit · Claude API · pytest
+Python · pandas · PySpark · Databricks SQL · Delta Lake · Streamlit · Claude API · pytest · GitHub Actions
