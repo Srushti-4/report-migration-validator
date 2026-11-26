@@ -1,0 +1,68 @@
+month,region,product,units_legacy,revenue_legacy,cost_legacy,owner_legacy,units_migrated,revenue_migrated,cost_migrated,owner_migrated,units_diff,revenue_diff,cost_diff,mismatched_columns,status
+2025-01,East,A,391.0,26068.79,14623.31,Meera Shah,391.0,30761.17,14623.31,Meera Shah,0.0,4692.379999999997,0.0,revenue,mismatch
+2025-01,East,B,137.0,4853.77,3498.41,Meera Shah,137.0,5727.45,3498.41,Meera Shah,0.0,873.6799999999994,0.0,revenue,mismatch
+2025-01,East,C,465.0,54289.2,34281.26,Meera Shah,465.0,64061.26,34281.26,Meera Shah,0.0,9772.060000000005,0.0,revenue,mismatch
+2025-01,East,D,385.0,21962.7,14657.66,Meera Shah,385.0,25915.99,14657.66,Meera Shah,0.0,3953.290000000001,0.0,revenue,mismatch
+2025-01,East,E,408.0,13460.8,9004.28,Meera Shah,408.0,15883.74,9004.28,Meera Shah,0.0,2422.9400000000005,0.0,revenue,mismatch
+2025-01,South,A,216.0,22091.65,14599.35,Ravi Kumar,216.0,22091.65,14599.35,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-01,South,B,252.0,19015.54,10761.93,Ravi Kumar,252.0,19015.54,10761.93,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-01,South,C,152.0,15619.99,11057.64,Ravi Kumar,152.0,15619.99,11057.64,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-01,South,D,124.0,6876.12,5450.53,Ravi Kumar,124.0,6876.12,5450.53,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-01,South,E,391.0,42741.04,31824.8,Ravi Kumar,391.0,42741.04,31824.8,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-02,East,A,435.0,21471.33,15362.29,Meera Shah,435.0,25336.17,15362.29,Meera Shah,0.0,3864.8399999999965,0.0,revenue,mismatch
+2025-02,East,B,176.0,13323.77,9939.19,Meera Shah,176.0,15722.05,9939.19,Meera Shah,0.0,2398.279999999999,0.0,revenue,mismatch
+2025-02,East,C,498.0,30198.07,22754.4,Meera Shah,498.0,35633.72,22754.4,Meera Shah,0.0,5435.6500000000015,0.0,revenue,mismatch
+2025-02,East,D,348.0,12770.66,7096.38,Meera Shah,348.0,15069.38,7096.38,Meera Shah,0.0,2298.7199999999993,0.0,revenue,mismatch
+2025-02,East,E,97.0,8946.89,5953.88,Meera Shah,97.0,10557.33,5953.88,Meera Shah,0.0,1610.4400000000005,0.0,revenue,mismatch
+2025-02,South,A,350.0,33774.96,23935.62,Ravi Kumar,350.0,33774.96,23935.62,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-02,South,B,304.0,23079.9,14447.73,Ravi Kumar,304.0,23079.9,14447.73,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-02,South,C,299.0,6901.45,4549.29,Ravi Kumar,299.0,6901.45,4549.29,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-02,South,D,492.0,29939.61,22854.42,Ravi Kumar,492.0,29939.61,22854.42,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-02,South,E,146.0,6335.52,3576.88,Ravi Kumar,146.0,6335.52,3576.88,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-03,East,A,130.0,6888.2,4037.39,Meera Shah,130.0,8128.08,4037.39,Meera Shah,0.0,1239.88,0.0,revenue,mismatch
+2025-03,East,B,272.0,8252.56,5751.3,Meera Shah,272.0,9738.02,5751.3,Meera Shah,0.0,1485.460000000001,0.0,revenue,mismatch
+2025-03,East,C,407.0,45792.39,31837.86,Meera Shah,407.0,54035.02,31837.86,Meera Shah,0.0,8242.629999999997,0.0,revenue,mismatch
+2025-03,East,D,126.0,6890.56,4807.74,Meera Shah,126.0,8130.86,4807.74,Meera Shah,0.0,1240.2999999999993,0.0,revenue,mismatch
+2025-03,East,E,182.0,21085.78,14139.62,Meera Shah,182.0,24881.22,14139.62,Meera Shah,0.0,3795.4400000000023,0.0,revenue,mismatch
+2025-03,South,A,255.0,19870.1,11806.68,Ravi Kumar,255.0,19870.1,11806.68,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-03,South,B,258.0,24729.8,18049.43,Ravi Kumar,258.0,24729.8,18049.43,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-03,South,C,435.0,27496.05,19434.96,Ravi Kumar,435.0,27496.05,19434.96,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-03,South,D,113.0,9603.27,5484.53,Ravi Kumar,113.0,9603.27,5484.53,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-03,South,E,312.0,19213.19,10767.14,Ravi Kumar,312.0,19213.19,10767.14,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-04,East,A,289.0,18354.31,14648.46,Meera Shah,289.0,21658.09,14648.46,Meera Shah,0.0,3303.779999999999,0.0,revenue,mismatch
+2025-04,East,B,70.0,7641.74,5633.12,Meera Shah,70.0,9017.25,5633.12,Meera Shah,0.0,1375.5100000000002,0.0,revenue,mismatch
+2025-04,East,C,430.0,47018.21,31958.96,Meera Shah,430.0,55481.49,31958.96,Meera Shah,0.0,8463.279999999999,0.0,revenue,mismatch
+2025-04,East,D,450.0,23216.81,17250.16,Meera Shah,450.0,27395.84,17250.16,Meera Shah,0.0,4179.029999999999,0.0,revenue,mismatch
+2025-04,East,E,201.0,11530.52,6614.1,Meera Shah,201.0,13606.01,6614.1,Meera Shah,0.0,2075.49,0.0,revenue,mismatch
+2025-04,South,A,98.0,2326.64,1602.39,Ravi Kumar,98.0,2326.64,1602.39,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-04,South,B,296.0,30481.78,22924.21,Ravi Kumar,296.0,30481.78,22924.21,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-04,South,C,216.0,11170.2,8804.63,Ravi Kumar,216.0,11170.2,8804.63,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-04,South,D,335.0,23954.41,14707.8,Ravi Kumar,335.0,23954.41,14707.8,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-04,South,E,180.0,20448.78,12088.34,Ravi Kumar,180.0,20448.78,12088.34,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-05,East,A,482.0,10838.23,7465.37,Meera Shah,482.0,12789.11,7465.37,Meera Shah,0.0,1950.880000000001,0.0,revenue,mismatch
+2025-05,East,B,466.0,38863.24,22403.66,Meera Shah,466.0,45858.62,22403.66,Meera Shah,0.0,6995.380000000005,0.0,revenue,mismatch
+2025-05,East,C,375.0,23216.79,18377.44,Meera Shah,375.0,27395.81,18377.44,Meera Shah,0.0,4179.02,0.0,revenue,mismatch
+2025-05,East,D,113.0,8995.28,7045.61,Meera Shah,113.0,10614.43,7045.61,Meera Shah,0.0,1619.1499999999996,0.0,revenue,mismatch
+2025-05,East,E,382.0,25493.98,19023.37,Meera Shah,382.0,30082.9,19023.37,Meera Shah,0.0,4588.920000000002,0.0,revenue,mismatch
+2025-05,South,A,362.0,36349.31,26493.26,Ravi Kumar,362.0,36349.31,26493.26,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-05,South,B,87.0,2880.2,1673.22,Ravi Kumar,87.0,2880.2,1673.22,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-05,South,C,382.0,43072.89,27971.3,Ravi Kumar,382.0,43072.89,27971.3,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-05,South,D,487.0,33534.04,24000.85,Ravi Kumar,487.0,33534.04,24000.85,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-05,South,E,185.0,21379.03,13289.45,Ravi Kumar,185.0,21379.03,13289.45,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-06,East,A,411.0,21289.43,14394.46,Meera Shah,411.0,25121.53,14394.46,Meera Shah,0.0,3832.0999999999985,0.0,revenue,mismatch
+2025-06,East,B,227.0,24402.61,18613.89,Meera Shah,227.0,28795.08,18613.89,Meera Shah,0.0,4392.470000000001,0.0,revenue,mismatch
+2025-06,East,C,291.0,11101.6,6762.94,Meera Shah,291.0,13099.89,6762.94,Meera Shah,0.0,1998.289999999999,0.0,revenue,mismatch
+2025-06,East,D,69.0,3100.77,2148.24,Meera Shah,69.0,3658.91,2148.24,Meera Shah,0.0,558.1399999999999,0.0,revenue,mismatch
+2025-06,East,E,476.0,11864.5,7633.66,Meera Shah,476.0,14000.11,7633.66,Meera Shah,0.0,2135.6100000000006,0.0,revenue,mismatch
+2025-06,North,F,,,,,10.0,999.0,600.0,Asha Rao,,,,,extra_in_migrated
+2025-06,South,A,115.0,3954.53,3085.49,Ravi Kumar,115.0,3954.53,3085.49,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-06,South,B,319.0,15462.57,9098.23,Ravi Kumar,319.0,15462.57,9098.23,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-06,South,C,124.0,3912.08,2172.33,Ravi Kumar,124.0,3912.08,2172.33,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-06,South,D,369.0,13824.27,7787.84,Ravi Kumar,369.0,13824.27,7787.84,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-06,South,E,74.0,5854.46,4216.26,Ravi Kumar,74.0,5854.46,4216.26,RAVI KUMAR  ,0.0,0.0,0.0,owner,mismatch
+2025-06,South,F,,,,,12.0,1199.0,700.0,RAVI KUMAR  ,,,,,extra_in_migrated
+2025-06,West,A,237.0,17152.94,9870.11,Arjun Nair,,,,,,,,,missing_in_migrated
+2025-06,West,B,91.0,2292.85,1791.2,Arjun Nair,,,,,,,,,missing_in_migrated
+2025-06,West,C,425.0,12712.31,9672.72,Arjun Nair,,,,,,,,,missing_in_migrated
+2025-06,West,D,410.0,48362.4,36296.29,Arjun Nair,,,,,,,,,missing_in_migrated
+2025-06,West,E,456.0,44664.18,31739.3,Arjun Nair,,,,,,,,,missing_in_migrated

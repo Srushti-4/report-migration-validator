@@ -1,0 +1,206 @@
+"""Turn a ComparisonResult into findings a reviewer can act on.
+
+1. Rule-based findings (always available, no API key needed): where problems
+   cluster, constant multipliers/offsets, rounding, and text-formatting drift.
+2. Optional AI narrative from Claude that explains likely root causes and the
+   next checks to run, grounded only in the findings and sample rows.
+"""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+
+from .compare import EXTRA, MISMATCH, MISSING, ComparisonResult
+
+CONCENTRATION = 0.6  # a key value holding >= 60% of a problem's rows is called out
+MODEL = "claude-opus-5-5"
+
+
+def _concentration(rows: pd.DataFrame, keys: list[str]) -> list[str]:
+    notes = []
+    if len(rows) < 2:
+        return notes
+    for k in keys:
+        counts = rows[k].value_counts()
+        top, n = counts.index[0], int(counts.iloc[0])
+        if n / len(rows) >= CONCENTRATION:
+            notes.append(f"{k} = {top} ({n} of {len(rows)})")
+    return notes
+
+
+def _measure_pattern(rows: pd.DataFrame, m: str) -> str | None:
+    l, r = rows[f"{m}_legacy"].astype(float), rows[f"{m}_migrated"].astype(float)
+    valid = l.notna() & r.notna()
+    l, r = l[valid], r[valid]
+    if l.empty:
+        return "values are null on one side"
+    if ((r + l).abs() < 1e-9).all():
+        return "sign is flipped (migrated = -legacy)"
+    nonzero = l != 0
+    if nonzero.any():
+        ratio = (r[nonzero] / l[nonzero]).round(4)
+        if ratio.nunique() == 1 and ratio.iloc[0] != 1:
+            pct = (ratio.iloc[0] - 1) * 100
+            return (f"migrated is consistently {abs(pct):.1f}% {'higher' if pct > 0 else 'lower'} "
+                    f"(x{ratio.iloc[0]}) - looks like a multiplier, e.g. tax, FX or unit conversion")
+    diff = (r - l).round(6)
+    if diff.nunique() == 1:
+        return f"constant offset of {diff.iloc[0]:+g} on every affected row"
+    if (diff.abs() < 1).all():
+        return "differences are all below 1 - likely rounding or precision changes"
+    return None
+
+
+def _text_pattern(rows: pd.DataFrame, a: str) -> str | None:
+    l = rows[f"{a}_legacy"].astype(str)
+    r = rows[f"{a}_migrated"].astype(str)
+    if (l.str.strip().str.lower() == r.str.strip().str.lower()).all():
+        return "only case/whitespace differs - a formatting change, not a data change"
+    return None
+
+
+def build_findings(result: ComparisonResult) -> list[dict]:
+    """Return findings ordered by severity: high, medium, info."""
+    s, rows, keys = result.summary, result.rows, result.keys
+    findings: list[dict] = []
+
+    if s["passed"]:
+        findings.append({"severity": "info", "title": "Reports match",
+                         "detail": f"All {s['compared_keys']} keys match within tolerance."})
+        return findings
+
+    if s["legacy_rows"] != s["migrated_rows"]:
+        findings.append({"severity": "high", "title": "Row count differs",
+                         "detail": f"Legacy has {s['legacy_rows']} rows, migrated has {s['migrated_rows']}."})
+
+    for status, title, sev in ((MISSING, "Rows missing in migrated report", "high"),
+                               (EXTRA, "Unexpected extra rows in migrated report", "medium")):
+        sub = rows[rows["status"] == status]
+        if not sub.empty:
+            where = _concentration(sub, keys)
+            detail = f"{len(sub)} row(s)."
+            if where:
+                detail += " Concentrated in " + "; ".join(where) + " - check filters, joins or date cut-offs for this slice."
+            findings.append({"severity": sev, "title": title, "detail": detail})
+
+    mism = rows[rows["status"] == MISMATCH]
+    for col in result.measures + result.attributes:
+        hit = mism[mism["mismatched_columns"].str.split(", ").apply(lambda cs, c=col: c in cs)]
+        if hit.empty:
+            continue
+        is_measure = col in result.measures
+        pattern = _measure_pattern(hit, col) if is_measure else _text_pattern(hit, col)
+        where = _concentration(hit, keys)
+        detail = f"{len(hit)} row(s) differ."
+        if pattern:
+            detail += f" Pattern: {pattern}."
+        if where:
+            detail += " Concentrated in " + "; ".join(where) + "."
+        severity = "high" if is_measure else ("info" if pattern and "formatting" in pattern else "medium")
+        findings.append({"severity": severity, "title": f"Column '{col}' does not match", "detail": detail})
+
+    for _, t in result.measure_totals.iterrows():
+        if t["difference_pct"] not in (None, 0) and not pd.isna(t["difference_pct"]) and abs(t["difference_pct"]) >= 0.01:
+            findings.append({"severity": "medium", "title": f"Total '{t['measure']}' changed",
+                             "detail": f"{t['legacy_total']:,} -> {t['migrated_total']:,} ({t['difference_pct']:+.2f}%)."})
+
+    order = {"high": 0, "medium": 1, "info": 2}
+    return sorted(findings, key=lambda f: order[f["severity"]])
+
+
+def _ai_payload(result: ComparisonResult, findings: list[dict], sample_rows: int = 15) -> str:
+    issues = result.issues().head(sample_rows).replace({np.nan: None})
+    return json.dumps({
+        "keys": result.keys,
+        "measures": result.measures,
+        "summary": result.summary,
+        "measure_totals": result.measure_totals.replace({np.nan: None}).to_dict("records"),
+        "rule_based_findings": findings,
+        "sample_issue_rows": issues.to_dict("records"),
+    }, default=str, indent=1)
+
+
+SYSTEM_PROMPT = """You are a data QA analyst reviewing a report migration from a legacy system to Databricks.
+You receive the comparison summary, rule-based findings and sample rows that did not match.
+Write a short review for the engineer who ran the validation:
+- one line verdict (ready for production or not, and why);
+- the likely root cause of each problem, tied to the evidence given;
+- the next checks to run, as concrete steps (for example the SQL filter or join to inspect).
+Only use facts present in the data provided. If the evidence does not support a cause, say it is unclear.
+Use short Markdown sections and bullet points; stay under 250 words."""
+
+
+def ai_explanation(result: ComparisonResult, findings: list[dict]) -> tuple[str | None, str | None]:
+    """Ask Claude for a root-cause narrative. Returns (text, error); never raises."""
+    try:
+        import anthropic
+    except ImportError:
+        return None, "The 'anthropic' package is not installed."
+
+    try:
+        client = anthropic.Anthropic()
+        response = client.beta.messages.create(
+            model=MODEL,
+            max_tokens=4000,
+            output_config={"effort": "medium"},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": _ai_payload(result, findings)}],
+        )
+    except anthropic.AuthenticationError:
+        return None, "No valid Claude API credentials - set ANTHROPIC_API_KEY to enable AI explanations."
+    except anthropic.RateLimitError:
+        return None, "Claude API rate limit reached - try again shortly."
+    except anthropic.APIStatusError as e:
+        return None, f"Claude API error {e.status_code}: {e.message}"
+    except anthropic.APIConnectionError:
+        return None, "Could not reach the Claude API - check the network connection."
+    except anthropic.AnthropicError as e:
+        return None, f"Claude API unavailable: {e}"
+    except TypeError as e:
+        # The SDK raises TypeError before sending when no credentials are configured at all.
+        if "authentication" not in str(e):
+            raise
+        return None, "No Claude API credentials found - set ANTHROPIC_API_KEY to enable AI explanations."
+
+    if response.stop_reason == "refusal":
+        return None, "Claude declined to answer this request."
+    text = "".join(b.text for b in response.content if b.type == "text").strip()
+    return (text or None), (None if text else "Claude returned an empty answer.")
+
+
+def to_markdown(result: ComparisonResult, findings: list[dict], narrative: str | None = None) -> str:
+    s = result.summary
+    verdict = "PASS" if s["passed"] else "FAIL"
+    lines = [
+        "# Report Migration Validation",
+        "",
+        f"**Verdict: {verdict}** - match rate {s['match_rate_pct']}% "
+        f"({s['matched']} of {s['compared_keys']} keys)",
+        "",
+        f"- Keys: {', '.join(result.keys)}",
+        f"- Measures (tolerance {s['tolerance']['abs_tol']}): {', '.join(result.measures) or '-'}",
+        f"- Legacy rows: {s['legacy_rows']} | Migrated rows: {s['migrated_rows']}",
+        f"- Mismatched: {s['mismatched']} | Missing in migrated: {s['missing_in_migrated']} | "
+        f"Extra in migrated: {s['extra_in_migrated']}",
+        "",
+        "## Totals",
+        "",
+        "| Measure | Legacy | Migrated | Difference | % |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    def num(x: float, sign: str = "") -> str:
+        return f"{x:{sign},.0f}" if float(x).is_integer() else f"{x:{sign},.2f}"
+
+    for _, t in result.measure_totals.iterrows():
+        pct = "" if pd.isna(t["difference_pct"]) else f"{t['difference_pct']:+.2f}%"
+        lines.append(f"| {t['measure']} | {num(t['legacy_total'])} | {num(t['migrated_total'])} | {num(t['difference'], '+')} | {pct} |")
+    lines += ["", "## Findings", ""]
+    for f in findings:
+        lines.append(f"- **[{f['severity'].upper()}] {f['title']}** - {f['detail']}")
+    if narrative:
+        lines += ["", "## AI review", "", narrative]
+    return "\n".join(lines) + "\n"
