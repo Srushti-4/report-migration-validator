@@ -1,6 +1,8 @@
 """Streamlit UI for the AI Report Migration Validator.  Run:  streamlit run app.py"""
 from __future__ import annotations
 
+import hashlib
+
 import pandas as pd
 import streamlit as st
 
@@ -36,7 +38,7 @@ def load_databricks(table: str, host: str, path: str, token: str, limit: int) ->
 
 
 def pick_source(prefix: str):
-    """Sidebar data-source picker. Returns (legacy, migrated, default_keys) or stops the page."""
+    """Sidebar data-source picker. Returns (legacy, migrated, default_keys), or None until both reports are loaded."""
     source = st.radio("Data", ["Sample sales report", "Upload files (CSV/Excel)", "Databricks tables"],
                       key=f"{prefix}_src", label_visibility="collapsed")
     if source == "Sample sales report":
@@ -57,7 +59,7 @@ def pick_source(prefix: str):
         limit = st.number_input("Row limit (0 = all)", min_value=0, value=0, step=10000)
         st.caption("Tip: set DATABRICKS_SERVER_HOSTNAME, DATABRICKS_HTTP_PATH and DATABRICKS_TOKEN to prefill these.")
         if not (st.button("Load tables", type="primary") or st.session_state.get("db_loaded")):
-            st.stop()
+            return None
         try:
             legacy = load_databricks(lt, host, path, token, int(limit))
             migrated = load_databricks(mt, host, path, token, int(limit))
@@ -65,9 +67,10 @@ def pick_source(prefix: str):
         except Exception as e:  # surface connection/permission errors in the UI
             st.session_state["db_loaded"] = False
             st.error(f"Could not read from Databricks: {e}")
-            st.stop()
+            return None
+    # Return instead of st.stop(): stopping here would also blank the Entitlement tab.
     if legacy is None or migrated is None:
-        st.stop()
+        return None
     default_keys = [c for c in legacy.columns if not pd.api.types.is_numeric_dtype(legacy[c])][:3]
     return legacy, migrated, default_keys
 
@@ -80,10 +83,15 @@ st.caption(
 tab_compare, tab_ent = st.tabs(["Report comparison", "Entitlement test"])
 
 # ---------------------------------------------------------------- comparison
-with tab_compare:
+def comparison_tab():
     with st.sidebar:
         st.header("Reports")
-        legacy, migrated, default_keys = pick_source("cmp")
+        src = pick_source("cmp")
+    if src is None:
+        st.info("Load the legacy and migrated reports in the sidebar to start the comparison.")
+        return
+    legacy, migrated, default_keys = src
+    with st.sidebar:
         st.header("Settings")
         shared = [c for c in legacy.columns if c in migrated.columns]
         keys = st.multiselect("Key columns (identify one row)", shared,
@@ -136,17 +144,24 @@ with tab_compare:
                     st.dataframe(counts, width="stretch")
 
             st.subheader("AI review")
+            # Tie the saved review to this exact comparison, so changing data, keys or
+            # tolerance never shows (or downloads) a review of a different result.
+            issues = result.issues()
+            run_id = hashlib.sha256(
+                (to_markdown(result, findings) + issues.to_csv(index=False)).encode()
+            ).hexdigest()
             if st.button("Explain with Claude", type="primary", disabled=s["passed"]):
                 with st.spinner("Asking Claude for likely root causes..."):
-                    st.session_state["ai"] = ai_explanation(result, findings)
-            text, err = st.session_state.get("ai", (None, None))
+                    st.session_state["ai"] = (run_id, ai_explanation(result, findings))
+            saved_id, (text, err) = st.session_state.get("ai", (None, (None, None)))
+            if saved_id != run_id:
+                text, err = None, None
             if err:
                 st.info(f"{err} The rule-based findings above still apply.")
             elif text:
                 st.markdown(text)
 
             st.subheader("Rows to review")
-            issues = result.issues()
             pick = st.multiselect("Show", list(STATUS_LABELS), default=list(STATUS_LABELS),
                                   format_func=STATUS_LABELS.get)
             show = issues[issues["status"].isin(pick)]
@@ -160,6 +175,9 @@ with tab_compare:
                                file_name="validation_report.md", mime="text/markdown")
             d2.download_button("Download rows to review (CSV)", issues.to_csv(index=False),
                                file_name="rows_to_review.csv", mime="text/csv")
+
+with tab_compare:
+    comparison_tab()
 
 # ---------------------------------------------------------------- entitlements
 with tab_ent:
@@ -201,7 +219,15 @@ with tab_ent:
     st.dataframe(summary_frame(results), hide_index=True, width="stretch")
 
     for r in failed:
-        with st.expander(f"{r.role}: {len(r.leaked)} leaked, {len(r.missing)} missing", expanded=True):
+        label = (f"{r.role}: no report supplied" if r.no_output else
+                 f"{r.role}: {len(r.leaked)} leaked, {len(r.missing)} missing, {r.duplicate_rows} duplicated")
+        with st.expander(label, expanded=True):
+            if r.no_output:
+                st.markdown(f"Rules exist for `{r.role}`, but no report was uploaded for it. "
+                            f"Name the file `{r.role}.csv` (or .xlsx).")
+            if r.duplicate_rows:
+                st.markdown(f"**Duplicate rows** - {r.duplicate_rows} key(s) returned more than once; "
+                            "check the role's join or row filter for fan-out.")
             if not r.leaked.empty:
                 st.markdown(f"**Leaked rows** - returned to `{r.role}` but not allowed by *{r.rule_text}*:")
                 st.dataframe(r.leaked, hide_index=True, width="stretch")

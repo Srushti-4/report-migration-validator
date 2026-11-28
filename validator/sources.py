@@ -8,6 +8,8 @@ from typing import IO
 
 import pandas as pd
 
+from .compare import coerce_decimals
+
 EXCEL_SUFFIXES = (".xlsx", ".xlsm", ".xls")
 
 # catalog.schema.table (or schema.table / table); each part letters, digits, underscores,
@@ -75,4 +77,5 @@ def read_databricks_table(
         with conn.cursor() as cur:
             cur.execute(query)
             cols = [d[0] for d in cur.description]
-            return pd.DataFrame(cur.fetchall(), columns=cols)
+            # DECIMAL columns arrive as Python Decimal objects; make them numeric measures.
+            return coerce_decimals(pd.DataFrame(cur.fetchall(), columns=cols))

@@ -43,10 +43,24 @@ from pyspark.sql.types import NumericType
 legacy = spark.table(legacy_table)
 migrated = spark.table(migrated_table)
 
-# Compare keys as trimmed strings so type changes (2025 vs "2025") are not false mismatches.
+from pyspark.sql.types import DateType, TimestampType
+
+
+def key_text(df, k):
+    """Canonical text for a key, so 2025 / 2025.0 / "2025" and a midnight timestamp / date all match."""
+    c, t = F.col(k), df.schema[k].dataType
+    if isinstance(t, NumericType):
+        return F.when(c == F.floor(c), c.cast("decimal(38,0)").cast("string")).otherwise(c.cast("string"))
+    if isinstance(t, TimestampType):
+        return F.when(F.date_trunc("day", c) == c, F.to_date(c).cast("string")).otherwise(c.cast("string"))
+    if isinstance(t, DateType):
+        return c.cast("string")
+    return F.trim(c.cast("string"))
+
+
 for k in keys:
-    legacy = legacy.withColumn(k, F.trim(F.col(k).cast("string")))
-    migrated = migrated.withColumn(k, F.trim(F.col(k).cast("string")))
+    legacy = legacy.withColumn(k, key_text(legacy, k))
+    migrated = migrated.withColumn(k, key_text(migrated, k))
 
 for name, df in (("legacy", legacy), ("migrated", migrated)):
     dupes = df.groupBy(keys).count().filter("count > 1").count()

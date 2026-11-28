@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from .compare import key_text, normalise_keys
+
 ALL = "*"
 
 
@@ -27,10 +29,12 @@ class RoleResult:
     returned_rows: int
     leaked: pd.DataFrame
     missing: pd.DataFrame
+    duplicate_rows: int = 0      # same key returned more than once (join fan-out)
+    no_output: bool = False      # rules exist but no report was supplied for this role
 
     @property
     def passed(self) -> bool:
-        return self.leaked.empty and self.missing.empty
+        return not self.no_output and self.duplicate_rows == 0 and self.leaked.empty and self.missing.empty
 
 
 def parse_rules(rules: pd.DataFrame) -> dict[str, dict[str, set[str]]]:
@@ -51,15 +55,11 @@ def allowed_rows(full: pd.DataFrame, rule: dict[str, set[str]]) -> pd.DataFrame:
         if col not in full.columns:
             raise ValueError(f"Rule column '{col}' is not in the report.")
         if ALL not in values:
-            mask &= full[col].astype(str).str.strip().isin(values)
+            mask &= full[col].map(key_text).isin({key_text(v) for v in values})
     return full[mask]
 
 
-def _keyed(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
-    out = df.copy()
-    for k in keys:
-        out[k] = out[k].astype(str).str.strip()
-    return out
+_keyed = normalise_keys
 
 
 def check_entitlements(
@@ -76,18 +76,21 @@ def check_entitlements(
     full = _keyed(full, keys)
     results = []
     for role, rule in parsed.items():
-        if role not in role_outputs:
-            continue
         expected = allowed_rows(full, rule)[keys].drop_duplicates()
+        rule_text = "; ".join(
+            f"{c} = {'all' if ALL in v else ', '.join(sorted(v))}" for c, v in rule.items()
+        )
+        if role not in role_outputs:  # a forgotten file must not look like a pass
+            results.append(RoleResult(role, rule_text, len(expected), 0,
+                                      full.iloc[0:0], full.iloc[0:0], no_output=True))
+            continue
         returned = _keyed(role_outputs[role], keys)
         got = returned[keys].drop_duplicates()
         merged = expected.merge(got, on=keys, how="outer", indicator=True)
         leaked_keys = merged[merged["_merge"] == "right_only"][keys]
         missing_keys = merged[merged["_merge"] == "left_only"][keys]
-        rule_text = "; ".join(
-            f"{c} = {'all' if ALL in v else ', '.join(sorted(v))}" for c, v in rule.items()
-        )
         results.append(RoleResult(
+            duplicate_rows=int(returned.duplicated(subset=keys).sum()),
             role=role,
             rule_text=rule_text,
             expected_rows=len(expected),
@@ -106,7 +109,8 @@ def summary_frame(results: list[RoleResult]) -> pd.DataFrame:
         "returned rows": r.returned_rows,
         "leaked rows": len(r.leaked),
         "missing rows": len(r.missing),
-        "result": "PASS" if r.passed else "FAIL",
+        "duplicate rows": r.duplicate_rows,
+        "result": "PASS" if r.passed else ("FAIL - no report supplied" if r.no_output else "FAIL"),
     } for r in results])
 
 

@@ -6,7 +6,10 @@ then compares numeric measures (with tolerance) and text attributes (exact).
 """
 from __future__ import annotations
 
+import datetime
+import numbers
 from dataclasses import dataclass
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
@@ -44,11 +47,51 @@ class ComparisonResult:
         return table[[MISMATCH, MISSING, EXTRA]].astype(int)
 
 
-def _normalise_keys(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
-    # Migrations often change key types (e.g. 2025 vs "2025"), so compare keys as trimmed text.
+def key_text(value) -> str:
+    """One canonical text form for a key value, whatever type the platform stored it as.
+
+    2025, 2025.0, Decimal('2025') and "2025" all become "2025"; a midnight timestamp
+    and the same date both become "2025-06-01"; nulls become "".
+    """
+    if value is None:
+        return ""
+    if isinstance(value, (pd.Timestamp, datetime.datetime)):
+        if pd.isna(value):
+            return ""
+        ts = pd.Timestamp(value)
+        return ts.date().isoformat() if ts == ts.normalize() else ts.isoformat(sep=" ")
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    if isinstance(value, (numbers.Real, Decimal)) and not isinstance(value, bool):
+        if pd.isna(value):
+            return ""
+        try:
+            if value == int(value):
+                return str(int(value))
+        except (OverflowError, ValueError):  # inf
+            pass
+        return str(value)
+    return str(value).strip()
+
+
+def normalise_keys(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    # Migrations often change key types (2025 vs 2025.0 vs "2025"), so compare keys as canonical text.
     out = df.copy()
     for k in keys:
-        out[k] = out[k].astype(str).str.strip()
+        out[k] = out[k].map(key_text).astype(object)
+    return out
+
+
+def coerce_decimals(df: pd.DataFrame) -> pd.DataFrame:
+    """Turn object columns holding only Decimal values (how Databricks returns DECIMAL) into floats."""
+    out = df
+    for c in df.columns:
+        if df[c].dtype == object:
+            values = df[c].dropna()
+            if not values.empty and values.map(lambda v: isinstance(v, Decimal)).all():
+                if out is df:
+                    out = df.copy()
+                out[c] = df[c].astype(float)
     return out
 
 
@@ -85,8 +128,14 @@ def compare_reports(
     abs_tol / rel_tol: a measure counts as equal when |migrated - legacy| <= max(abs_tol, rel_tol * |legacy|).
     """
     _check_inputs(legacy, migrated, keys)
-    legacy = _normalise_keys(legacy, keys)
-    migrated = _normalise_keys(migrated, keys)
+    legacy = normalise_keys(coerce_decimals(legacy), keys)
+    migrated = normalise_keys(coerce_decimals(migrated), keys)
+    for name, df in (("legacy", legacy), ("migrated", migrated)):
+        n = int(df.duplicated(subset=keys).sum())
+        if n:  # e.g. 2025 and "2025.0" in one report collapse to the same key
+            raise ValueError(
+                f"The {name} report has {n} duplicate row(s) for keys {keys} once key types are normalised."
+            )
 
     common = [c for c in legacy.columns if c in migrated.columns and c not in keys]
     if measures is None:

@@ -5,21 +5,23 @@ import argparse
 import sys
 from pathlib import Path
 
-import pandas as pd
-
 from .compare import compare_reports
 from .explain import ai_explanation, build_findings, to_markdown
 from .sample_data import KEYS, make_reports
+from .sources import read_table_file
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Validate a migrated report against its legacy version.")
     p.add_argument("--sample", action="store_true", help="use the built-in sample reports")
-    p.add_argument("--legacy", type=Path, help="legacy report CSV")
-    p.add_argument("--migrated", type=Path, help="migrated report CSV")
+    p.add_argument("--legacy", type=Path, help="legacy report (.csv, .xlsx, .xlsm, .xls)")
+    p.add_argument("--migrated", type=Path, help="migrated report (.csv, .xlsx, .xlsm, .xls)")
+    p.add_argument("--sheet", default=0, help="Excel sheet name or index (default: first sheet)")
     p.add_argument("--keys", help="comma-separated key columns, e.g. month,region,product")
     p.add_argument("--measures", help="comma-separated numeric columns (default: all shared numeric columns)")
     p.add_argument("--tolerance", type=float, default=0.01, help="absolute tolerance for numbers (default 0.01)")
+    p.add_argument("--rel-tol", type=float, default=0.0,
+                   help="relative tolerance, e.g. 0.001 = 0.1%% of the legacy value (default 0)")
     p.add_argument("--ai", action="store_true", help="add an AI root-cause review from Claude")
     p.add_argument("--out", type=Path, help="write the Markdown report here")
     p.add_argument("--issues-csv", type=Path, help="write the non-matching rows here")
@@ -31,11 +33,19 @@ def main(argv: list[str] | None = None) -> int:
     else:
         if not (a.legacy and a.migrated and a.keys):
             p.error("give --sample, or all of --legacy, --migrated and --keys")
-        legacy, migrated = pd.read_csv(a.legacy), pd.read_csv(a.migrated)
+        sheet = int(a.sheet) if str(a.sheet).isdigit() else a.sheet
+        try:
+            legacy = read_table_file(a.legacy, sheet=sheet)
+            migrated = read_table_file(a.migrated, sheet=sheet)
+        except (OSError, ValueError) as e:
+            p.error(str(e))
         keys = [k.strip() for k in a.keys.split(",")]
     measures = [m.strip() for m in a.measures.split(",")] if a.measures else None
 
-    result = compare_reports(legacy, migrated, keys, measures, abs_tol=a.tolerance)
+    try:
+        result = compare_reports(legacy, migrated, keys, measures, abs_tol=a.tolerance, rel_tol=a.rel_tol)
+    except ValueError as e:
+        p.error(str(e))
     findings = build_findings(result)
     narrative = None
     if a.ai:
