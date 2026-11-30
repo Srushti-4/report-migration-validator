@@ -1,0 +1,2 @@
+-r requirements.txt
+databricks-sql-connector>=4.10.0

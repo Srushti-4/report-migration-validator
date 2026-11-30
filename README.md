@@ -56,11 +56,13 @@ migrated report┘    + tolerance checks     └─> Claude review: verdict, lik
 ```bash
 python -m venv .venv
 .venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt   # app + CLI
+# optional: pip install -r requirements-databricks.txt  (read Databricks tables)
+#           pip install -r requirements-dev.txt         (run the tests)
 
 streamlit run app.py             # web app at http://localhost:8501
 python -m validator.cli --sample # command line, sample data
-python -m pytest -q              # tests
+python -m pytest -q              # tests (needs requirements-dev.txt)
 ```
 
 Your own reports:
@@ -89,7 +91,7 @@ python -m validator.cli --legacy legacy.xlsx --sheet Sales --migrated migrated.c
 
 ### Read straight from Databricks
 
-In the app choose **Databricks tables**, or set these and they are prefilled:
+Install the connector first: `pip install -r requirements-databricks.txt`. In the app choose **Databricks tables**, or set these and they are prefilled:
 
 ```bash
 set DATABRICKS_SERVER_HOSTNAME=adb-1234567890.12.azuredatabricks.net
