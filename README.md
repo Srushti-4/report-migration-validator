@@ -2,6 +2,8 @@
 
 [![tests](https://github.com/Srushti-4/report-migration-validator/actions/workflows/tests.yml/badge.svg)](https://github.com/Srushti-4/report-migration-validator/actions/workflows/tests.yml)
 
+**[Try the live demo](https://srushtimohire.com/projects/report-migration-validator/)** - runs in your browser, no install.
+
 Validate that a report rebuilt on a new platform (for example, migrated to **Databricks**) still produces the same numbers as the legacy report — and get a plain-English explanation of anything that changed.
 
 Built from real report-migration testing work: instead of eyeballing two spreadsheets, the validator checks **every key**, groups the differences into findings, and uses **Claude** to suggest likely root causes and the next checks to run.
@@ -24,7 +26,7 @@ Built from real report-migration testing work: instead of eyeballing two spreads
 | Leaked rows | *south_manager sees 5 East rows - row filter defect* |
 | Missing rows | *finance is missing all 20 rows for 2025-06 - over-restrictive filter* |
 
-Every key gets a status: `match`, `mismatch`, `missing_in_migrated` or `extra_in_migrated`. Numbers are compared with a configurable tolerance. Key type changes (`2025` vs `"2025"`) are not reported as false mismatches.
+Every key gets a status: `match`, `mismatch`, `missing_in_migrated` or `extra_in_migrated`. Numbers are compared with an absolute tolerance, a percentage tolerance, or both (a value matches when it is within the larger of the two). Key type changes (`2025` vs `"2025"`) are not reported as false mismatches.
 
 ## How it works
 
@@ -59,6 +61,23 @@ Your own reports:
 
 ```bash
 python -m validator.cli --legacy legacy.csv --migrated migrated.csv --keys month,region,product --out report.md
+```
+
+| Option | Meaning |
+|---|---|
+| `--legacy`, `--migrated` | CSV or Excel files (`.csv`, `.xlsx`, `.xlsm`, `.xls`) |
+| `--sheet` | Excel sheet name or index (default: first sheet) |
+| `--keys` | Comma-separated columns that identify one row |
+| `--measures` | Numeric columns to compare (default: all shared numeric columns) |
+| `--tolerance` | Absolute tolerance for numbers (default `0.01`) |
+| `--rel-tol` | Relative tolerance, e.g. `0.001` = within 0.1% of the legacy value |
+| `--ai` | Add a Claude root-cause review |
+| `--out`, `--issues-csv` | Write the Markdown report / the non-matching rows |
+
+The command exits with code `1` on FAIL, so it can gate a CI/CD pipeline.
+
+```bash
+python -m validator.cli --legacy legacy.xlsx --sheet Sales --migrated migrated.csv --keys month,region --rel-tol 0.001
 ```
 
 ### Read straight from Databricks

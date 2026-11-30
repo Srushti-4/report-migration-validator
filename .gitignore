@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .env
+
+# personal notes
+summary of the AI Report Migration.txt

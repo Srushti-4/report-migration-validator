@@ -98,13 +98,17 @@ def comparison_tab():
                               default=[k for k in default_keys if k in shared])
         numeric = [c for c in shared if c not in keys and pd.api.types.is_numeric_dtype(legacy[c])]
         measures = st.multiselect("Numeric measures", numeric, default=numeric)
-        tol = st.number_input("Tolerance for numbers", min_value=0.0, value=0.01, step=0.01, format="%.4f")
+        tol = st.number_input("Tolerance for numbers (absolute)", min_value=0.0, value=0.01, step=0.01, format="%.4f")
+        rel_pct = st.number_input("Tolerance for numbers (% of legacy value)", min_value=0.0, value=0.0,
+                                  step=0.1, format="%.2f",
+                                  help="A value matches when it is within the absolute OR the % tolerance, "
+                                       "whichever is larger. E.g. 0.1 = within 0.1%.")
 
     if not keys:
         st.warning("Choose at least one key column in the sidebar.")
     else:
         try:
-            result = compare_reports(legacy, migrated, keys, measures, abs_tol=tol)
+            result = compare_reports(legacy, migrated, keys, measures, abs_tol=tol, rel_tol=rel_pct / 100)
         except ValueError as e:
             st.error(str(e))
             result = None
