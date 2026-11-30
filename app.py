@@ -8,7 +8,7 @@ import streamlit as st
 
 from validator.compare import EXTRA, MISMATCH, MISSING, apply_rename, compare_reports, parse_rename
 from validator.entitlements import check_entitlements, sample_entitlement_case, summary_frame
-from validator.explain import ai_explanation, build_findings, to_markdown
+from validator.explain import CHECKLIST, ai_explanation, build_findings, issues_with_suggestions, to_markdown
 from validator.sample_data import KEYS, make_reports
 from validator.sources import databricks_settings, excel_sheets, read_databricks_table, read_table_file
 
@@ -162,7 +162,7 @@ def comparison_tab():
             st.subheader("AI review")
             # Tie the saved review to this exact comparison, so changing data, keys or
             # tolerance never shows (or downloads) a review of a different result.
-            issues = result.issues()
+            issues = issues_with_suggestions(result)
             run_id = hashlib.sha256(
                 (to_markdown(result, findings) + issues.to_csv(index=False)).encode()
             ).hexdigest()
@@ -177,11 +177,20 @@ def comparison_tab():
             elif text:
                 st.markdown(text)
 
+            st.subheader("What to check")
+            counts_by_status = {MISMATCH: s["mismatched"], MISSING: s["missing_in_migrated"],
+                                EXTRA: s["extra_in_migrated"]}
+            for status_key, n in counts_by_status.items():
+                if n:
+                    with st.expander(f"{STATUS_LABELS[status_key]} ({n} rows) - likely causes"):
+                        st.markdown("\n".join(f"- {c}" for c in CHECKLIST[status_key]["checks"]))
+
             st.subheader("Rows to review")
+            st.caption("The suggestion column gives a likely cause for each row, based on its values.")
             pick = st.multiselect("Show", list(STATUS_LABELS), default=list(STATUS_LABELS),
                                   format_func=STATUS_LABELS.get)
             show = issues[issues["status"].isin(pick)]
-            cols = keys + ["status", "mismatched_columns"] + [
+            cols = keys + ["status", "mismatched_columns", "suggestion"] + [
                 f"{m}_{side}" for m in result.measures + result.attributes for side in ("legacy", "migrated")
             ]
             st.dataframe(show[[c for c in cols if c in show.columns]], hide_index=True, width="stretch")

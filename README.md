@@ -27,6 +27,11 @@ Built from real report-migration testing work: instead of eyeballing two spreads
 | Leaked rows | *south_manager sees 5 East rows - row filter defect* |
 | Missing rows | *finance is missing all 20 rows for 2025-06 - over-restrictive filter* |
 
+Every problem comes with **suggestions**: each flagged row gets a likely cause worked out from its values
+(e.g. *revenue: +18.0% - check tax, FX, discount*, *owner: case/whitespace only*, *x100 - percent vs fraction*),
+and the report adds a "What to check" checklist for each problem type - data mismatch, missing in migrated,
+extra in migrated.
+
 Every key gets a status: `match`, `mismatch`, `missing_in_migrated` or `extra_in_migrated`. Numbers are compared with an absolute tolerance, a percentage tolerance, or both (a value matches when it is within the larger of the two). Key type changes (`2025` vs `"2025"`) are not reported as false mismatches.
 
 ## How it works

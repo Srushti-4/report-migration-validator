@@ -148,3 +148,33 @@ def test_cli_rename_flag(tmp_path):
     base = ["--legacy", str(lp), "--migrated", str(mp), "--keys", "k"]
     assert main(base) == 1
     assert main(base + ["--rename", "revenue=net_revenue"]) == 0
+
+
+def test_row_suggestions_per_status():
+    from validator.explain import issues_with_suggestions
+    legacy = pd.DataFrame({"k": ["a", "b", "c", "d", "e", "f"],
+                           "v": [100.0, 50.0, 10.0, 0.25, 7.0, 1.0],
+                           "owner": ["Ann", "Bob", "Cy", "Di", "Ed", "Flo"]})
+    migrated = pd.DataFrame({"k": ["a", "b", "c", "d", "e", "g"],
+                             "v": [118.0, -50.0, 10.4, 25.0, 7.0, 1.0],
+                             "owner": ["Ann", "Bob", "Cy", "Di", " ED ", "Gus"]})
+    issues = issues_with_suggestions(compare_reports(legacy, migrated, ["k"])).set_index("k")
+    assert "+18.0%" in issues.loc["a", "suggestion"]
+    assert "sign flipped" in issues.loc["b", "suggestion"]
+    assert "rounding" in issues.loc["c", "suggestion"]
+    assert "percent vs fraction" in issues.loc["d", "suggestion"]
+    assert "case/whitespace" in issues.loc["e", "suggestion"]
+    assert issues.loc["f", "suggestion"].startswith("Not in migrated")
+    assert issues.loc["g", "suggestion"].startswith("Only in migrated")
+
+
+def test_markdown_has_checklists_only_for_present_problems():
+    from validator.explain import to_markdown
+    legacy = pd.DataFrame({"k": ["a", "b"], "v": [1.0, 2.0]})
+    migrated = pd.DataFrame({"k": ["a"], "v": [1.0]})
+    result = compare_reports(legacy, migrated, ["k"])
+    md = to_markdown(result, build_findings(result))
+    assert "## What to check" in md and "Missing in migrated" in md
+    assert "Extra in migrated - rows" not in md and "Data mismatch - same row" not in md
+    passed = compare_reports(legacy, legacy, ["k"])
+    assert "What to check" not in to_markdown(passed, build_findings(passed))

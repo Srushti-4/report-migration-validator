@@ -61,6 +61,94 @@ def _text_pattern(rows: pd.DataFrame, a: str) -> str | None:
     return None
 
 
+# What to check for each kind of problem, most common causes first.
+CHECKLIST = {
+    MISSING: {
+        "title": "Missing in migrated - rows the legacy report has but the migrated one does not",
+        "checks": [
+            "Filters: compare the WHERE clauses (status, region, product, active/deleted flags).",
+            "Joins: an INNER JOIN to a lookup table drops rows with no match - try a LEFT JOIN.",
+            "Dates: check the date range, cut-off day, fiscal vs calendar month and time zone (UTC vs local).",
+            "Load: confirm the source table was fully loaded for this period (row counts per day/month).",
+            "Keys: check the key columns were not reformatted (e.g. '2025-06' vs '2025-06-01', leading zeros).",
+        ],
+    },
+    EXTRA: {
+        "title": "Extra in migrated - rows only the migrated report has",
+        "checks": [
+            "Test or dummy data: look for test customers/products or values like 'TEST', 'X', 'Dummy'.",
+            "Missing filter: the legacy report may exclude cancelled, deleted or inactive rows.",
+            "Join fan-out: a one-to-many join can create new key combinations - check join cardinality.",
+            "Dates: the migrated date range may be wider, or include future/open periods.",
+            "Keys: the same row may appear under a changed key value (trimmed, re-cased, re-coded).",
+        ],
+    },
+    MISMATCH: {
+        "title": "Data mismatch - same row in both reports, different values",
+        "checks": [
+            "Constant % difference: tax, FX rate, discount or unit conversion applied differently.",
+            "Small differences (< 1): rounding - compare ROUND/CAST precision and when rounding happens.",
+            "Sign flipped: debit/credit or returns sign convention.",
+            "x100 / x1000: percent vs fraction, cents vs units, or thousands scaling.",
+            "Null vs 0 or blank: check COALESCE / NULL handling and lookup joins with no match.",
+            "Text only differs in case/spaces: formatting (TRIM/UPPER), not a data defect.",
+            "Otherwise: aggregation level (SUM vs AVG, double counting), business-rule changes, "
+            "or a different source of truth for the column.",
+        ],
+    },
+}
+
+
+def _num_hint(l, r) -> str:
+    if pd.isna(l) or pd.isna(r):
+        return "blank on the " + ("legacy" if pd.isna(l) else "migrated") + " side - check NULL handling or a lookup join"
+    l, r = float(l), float(r)
+    if l == 0 or r == 0:
+        return f"{l:g} vs {r:g} - check NULL-vs-0 handling or a missing component in the calculation"
+    if abs(r + l) < 1e-9:
+        return "sign flipped - check debit/credit or returns sign convention"
+    diff, ratio = r - l, r / l
+    for scale, why in ((100, "percent vs fraction or cents vs units"), (1000, "thousands scaling")):
+        if abs(ratio - scale) / scale < 1e-6 or abs(ratio - 1 / scale) * scale < 1e-6:
+            return f"x{ratio:g} - looks like {why}"
+    if abs(diff) < 1:
+        return f"off by {diff:+.4g} - likely rounding or precision"
+    pct = (ratio - 1) * 100
+    return (f"{pct:+.1f}% - check tax, FX, discount or unit conversion; "
+            "if it varies by row, check aggregation (double counting) or the calculation logic")
+
+
+def _text_hint(l, r) -> str:
+    if pd.isna(l) or pd.isna(r) or str(l).strip() == "" or str(r).strip() == "":
+        return "blank on one side - check the lookup join or default value"
+    if str(l).strip().lower() == str(r).strip().lower():
+        return "case/whitespace only - formatting (TRIM/UPPER), not a data defect"
+    return f"'{l}' vs '{r}' - check the mapping/lookup table or which system is the source of truth"
+
+
+def row_suggestion(row: pd.Series, result: ComparisonResult) -> str:
+    """A short likely-cause / next-check for one non-matching row."""
+    if row["status"] == MISSING:
+        return "Not in migrated - check filters, INNER joins and the date cut-off for this slice."
+    if row["status"] == EXTRA:
+        return "Only in migrated - check for test data, a missing exclusion filter or join fan-out."
+    if row["status"] != MISMATCH:
+        return ""
+    hints = []
+    for col in [c for c in str(row["mismatched_columns"]).split(", ") if c]:
+        l, r = row.get(f"{col}_legacy"), row.get(f"{col}_migrated")
+        hint = _num_hint(l, r) if col in result.measures else _text_hint(l, r)
+        hints.append(f"{col}: {hint}")
+    return "; ".join(hints)
+
+
+def issues_with_suggestions(result: ComparisonResult) -> pd.DataFrame:
+    """result.issues() plus a 'suggestion' column."""
+    issues = result.issues()
+    issues["suggestion"] = [row_suggestion(r, result) for _, r in issues.iterrows()] if len(issues) else []
+    return issues
+
+
 def build_findings(result: ComparisonResult) -> list[dict]:
     """Return findings ordered by severity: high, medium, info."""
     s, rows, keys = result.summary, result.rows, result.keys
@@ -212,6 +300,12 @@ def to_markdown(result: ComparisonResult, findings: list[dict], narrative: str |
     lines += ["", "## Findings", ""]
     for f in findings:
         lines.append(f"- **[{f['severity'].upper()}] {f['title']}** - {f['detail']}")
+    present = [st for st in (MISMATCH, MISSING, EXTRA) if s.get({MISMATCH: "mismatched", MISSING: "missing_in_migrated",
+                                                                  EXTRA: "extra_in_migrated"}[st], 0)]
+    if present:
+        lines += ["", "## What to check", ""]
+        for st in present:
+            lines += [f"### {CHECKLIST[st]['title']}", ""] + [f"- {c}" for c in CHECKLIST[st]["checks"]] + [""]
     if narrative:
         lines += ["", "## AI review", "", narrative]
     return "\n".join(lines) + "\n"

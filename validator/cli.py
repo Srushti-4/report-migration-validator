@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from .compare import compare_reports, parse_rename
-from .explain import ai_explanation, build_findings, to_markdown
+from .explain import ai_explanation, build_findings, issues_with_suggestions, to_markdown
 from .sample_data import KEYS, make_reports
 from .sources import read_table_file
 
@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.out:
         a.out.write_text(report, encoding="utf-8")
     if a.issues_csv:
-        result.issues().to_csv(a.issues_csv, index=False)
+        issues_with_suggestions(result).to_csv(a.issues_csv, index=False)
     return 0 if result.passed else 1
 
 
