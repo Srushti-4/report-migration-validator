@@ -114,7 +114,7 @@ Only the summary, findings and up to 15 sample mismatch rows are sent to the API
 
 ### On Databricks
 
-Import `databricks/validate_report_migration.py` as a notebook (works on Databricks Free Edition), set the widgets to your legacy and migrated tables, and *Run all*. Results land in a Delta table you can query or chart in Databricks SQL.
+Import `databricks/validate_report_migration.py` as a notebook (works on Databricks Free Edition), set the widgets to your legacy and migrated tables, and *Run all*. It has the same checks as the app: absolute and % tolerance (`rel_tolerance_pct`), column renames (`renames`, e.g. `revenue=net_revenue`), a FAIL on dropped columns, and a `suggestion` for every problem row. Results land in a Delta table you can query or chart in Databricks SQL.
 
 ## Sample data
 

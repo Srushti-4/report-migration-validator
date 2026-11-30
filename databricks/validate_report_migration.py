@@ -3,7 +3,8 @@
 # MAGIC # Report Migration Validation (PySpark)
 # MAGIC Compares a legacy report table with its migrated Databricks version at full scale:
 # MAGIC a full outer join on the report keys, per-measure tolerance checks, text checks,
-# MAGIC and a results table you can query or chart in Databricks SQL.
+# MAGIC a schema check (dropped / renamed / new columns), a likely-cause suggestion for every
+# MAGIC problem row, and a results table you can query or chart in Databricks SQL.
 # MAGIC
 # MAGIC **Set the widgets**, then *Run all*. Works on Databricks Free Edition.
 
@@ -13,12 +14,30 @@ dbutils.widgets.text("legacy_table", "main.default.legacy_sales_report")
 dbutils.widgets.text("migrated_table", "main.default.migrated_sales_report")
 dbutils.widgets.text("keys", "month,region,product")
 dbutils.widgets.text("tolerance", "0.01")
+dbutils.widgets.text("rel_tolerance_pct", "0")
+dbutils.widgets.text("renames", "")  # legacy=migrated, e.g. revenue=net_revenue
 dbutils.widgets.text("results_table", "main.default.report_validation_results")
 
 legacy_table = dbutils.widgets.get("legacy_table")
 migrated_table = dbutils.widgets.get("migrated_table")
 keys = [k.strip() for k in dbutils.widgets.get("keys").split(",") if k.strip()]
 tolerance = float(dbutils.widgets.get("tolerance"))
+rel_tol = float(dbutils.widgets.get("rel_tolerance_pct") or 0) / 100
+
+
+def parse_rename(text):
+    """'old=new, old2=new2' (legacy name = migrated name) -> dict."""
+    mapping = {}
+    for part in (text or "").split(","):
+        if not part.strip():
+            continue
+        old, sep, new = part.partition("=")
+        assert sep and old.strip() and new.strip(), f"Bad rename '{part.strip()}': use legacy_name=migrated_name"
+        mapping[old.strip()] = new.strip()
+    return mapping
+
+
+renames = parse_rename(dbutils.widgets.get("renames"))
 results_table = dbutils.widgets.get("results_table")
 
 # COMMAND ----------
@@ -43,6 +62,11 @@ from pyspark.sql.types import NumericType
 legacy = spark.table(legacy_table)
 migrated = spark.table(migrated_table)
 
+unknown = [new for new in renames.values() if new not in migrated.columns]
+assert not unknown, f"Renamed column(s) {unknown} not found in {migrated_table}"
+for old, new in renames.items():
+    migrated = migrated.withColumnRenamed(new, old)
+
 from pyspark.sql.types import DateType, TimestampType
 
 
@@ -66,11 +90,18 @@ for name, df in (("legacy", legacy), ("migrated", migrated)):
     dupes = df.groupBy(keys).count().filter("count > 1").count()
     assert dupes == 0, f"{name} report has {dupes} duplicate key(s) for {keys}"
 
+# Schema check: a legacy column missing from the migrated report fails the run.
+columns_missing = [c for c in legacy.columns if c not in migrated.columns and c not in keys]
+columns_extra = [c for c in migrated.columns if c not in legacy.columns and c not in keys]
+
 common = [c for c in legacy.columns if c in migrated.columns and c not in keys]
-numeric = {f.name for f in legacy.schema.fields if isinstance(f.dataType, NumericType)}
+numeric = ({f.name for f in legacy.schema.fields if isinstance(f.dataType, NumericType)}
+           & {f.name for f in migrated.schema.fields if isinstance(f.dataType, NumericType)})
 measures = [c for c in common if c in numeric]
 attributes = [c for c in common if c not in numeric]
 print(f"keys={keys}\nmeasures={measures}\nattributes={attributes}")
+print(f"columns missing in migrated={columns_missing or '-'}  (FAIL unless mapped in 'renames')")
+print(f"new columns in migrated={columns_extra or '-'}  (info, not compared)")
 
 # COMMAND ----------
 
@@ -78,15 +109,52 @@ l = legacy.select(*keys, *[F.col(c).alias(f"{c}_legacy") for c in common], F.lit
 m = migrated.select(*keys, *[F.col(c).alias(f"{c}_migrated") for c in common], F.lit(True).alias("_in_migrated"))
 joined = l.join(m, on=keys, how="full_outer")
 
-mismatch_flags = []
+def measure_hint(c, lc, mc):
+    """Likely cause for one numeric difference (same rules as the Python validator)."""
+    # Guarded divisions: ANSI mode (default on newer runtimes) raises on divide-by-zero.
+    diff = mc - lc
+    ratio = F.when(lc != 0, mc / lc)
+    inverse = F.when(mc != 0, lc / mc)
+    near = lambda x, s: F.coalesce(F.abs(x - F.lit(s)) <= F.lit(s * 1e-6), F.lit(False))
+    return F.concat(F.lit(f"{c}: "), (
+        F.when(lc.isNull(), F.lit("blank on the legacy side - check NULL handling or a lookup join"))
+         .when(mc.isNull(), F.lit("blank on the migrated side - check NULL handling or a lookup join"))
+         .when((lc == 0) | (mc == 0), F.lit("0 on one side - check NULL-vs-0 handling or a missing component"))
+         .when(F.abs(mc + lc) < 1e-9, F.lit("sign flipped - check debit/credit or returns sign convention"))
+         .when(near(ratio, 100) | near(inverse, 100), F.lit("x100 scale - percent vs fraction or cents vs units"))
+         .when(near(ratio, 1000) | near(inverse, 1000), F.lit("x1000 scale - thousands scaling"))
+         .when(F.abs(diff) < 1, F.concat(F.lit("off by "), F.format_string("%+.2f", diff),
+                                         F.lit(" - likely rounding or precision")))
+         .otherwise(F.concat(F.format_string("%+.1f%%", (ratio - 1) * 100),
+                             F.lit(" - check tax, FX, discount or unit conversion; if it varies by row, "
+                                   "check aggregation (double counting) or the calculation logic")))
+    ))
+
+
+def text_hint(c, lc, mc):
+    ls, ms = F.trim(lc.cast("string")), F.trim(mc.cast("string"))
+    return F.concat(F.lit(f"{c}: "), (
+        F.when(lc.isNull() | mc.isNull() | (ls == "") | (ms == ""),
+               F.lit("blank on one side - check the lookup join or default value"))
+         .when(F.lower(ls) == F.lower(ms), F.lit("case/whitespace only - formatting (TRIM/UPPER), not a data defect"))
+         .otherwise(F.lit("different value - check the mapping/lookup table or which system is the source of truth"))
+    ))
+
+
+mismatch_flags, hints = [], []
 for c in measures:
     lc, mc = F.col(f"{c}_legacy").cast("double"), F.col(f"{c}_migrated").cast("double")
     joined = joined.withColumn(f"{c}_diff", mc - lc)
-    same = (lc.isNull() & mc.isNull()) | (F.abs(mc - lc) <= F.lit(tolerance))
-    mismatch_flags.append(F.when(~F.coalesce(same, F.lit(False)), F.lit(c)))
+    allowed = F.greatest(F.lit(tolerance), F.lit(rel_tol) * F.abs(lc))
+    same = (lc.isNull() & mc.isNull()) | (F.abs(mc - lc) <= allowed)
+    bad = ~F.coalesce(same, F.lit(False))
+    mismatch_flags.append(F.when(bad, F.lit(c)))
+    hints.append(F.when(bad, measure_hint(c, lc, mc)))
 for c in attributes:
-    same = F.col(f"{c}_legacy").eqNullSafe(F.col(f"{c}_migrated"))
-    mismatch_flags.append(F.when(~same, F.lit(c)))
+    lc, mc = F.col(f"{c}_legacy"), F.col(f"{c}_migrated")
+    bad = ~lc.eqNullSafe(mc)
+    mismatch_flags.append(F.when(bad, F.lit(c)))
+    hints.append(F.when(bad, text_hint(c, lc, mc)))
 
 joined = joined.withColumn("mismatched_columns", F.concat_ws(", ", *mismatch_flags))
 results = joined.withColumn(
@@ -95,6 +163,13 @@ results = joined.withColumn(
      .when(F.col("_in_legacy").isNull(), "extra_in_migrated")
      .when(F.col("mismatched_columns") != "", "mismatch")
      .otherwise("match"),
+).withColumn(
+    "suggestion",
+    F.when(F.col("status") == "missing_in_migrated",
+           F.lit("Not in migrated - check filters, INNER joins and the date cut-off for this slice."))
+     .when(F.col("status") == "extra_in_migrated",
+           F.lit("Only in migrated - check for test data, a missing exclusion filter or join fan-out."))
+     .when(F.col("status") == "mismatch", F.concat_ws("; ", *hints)),
 ).drop("_in_legacy", "_in_migrated").withColumn("validated_at", F.current_timestamp())
 
 results.write.mode("overwrite").option("overwriteSchema", True).saveAsTable(results_table)
@@ -111,7 +186,13 @@ display(summary)
 
 total = spark.table(results_table).count()
 matched = spark.table(results_table).filter("status = 'match'").count()
-print(f"Match rate: {matched / total * 100:.2f}% ({matched} of {total} keys) -> {'PASS' if matched == total else 'FAIL'}")
+passed = matched == total and not columns_missing
+print(f"Match rate: {matched / total * 100:.2f}% ({matched} of {total} keys)")
+if columns_missing:
+    print(f"Columns missing in migrated: {', '.join(columns_missing)} - dropped, or renamed (set the 'renames' widget)")
+if columns_extra:
+    print(f"New columns in migrated (not compared): {', '.join(columns_extra)}")
+print("PASS" if passed else "FAIL")
 
 # COMMAND ----------
 
@@ -123,6 +204,37 @@ print(f"Match rate: {matched / total * 100:.2f}% ({matched} of {total} keys) -> 
 issues = spark.table(results_table).filter("status <> 'match'")
 for k in keys:
     display(issues.groupBy("status", k).count().orderBy(F.desc("count")).limit(10))
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ### Rows to review, with suggestions
+# MAGIC Each problem row has a `suggestion` - a likely cause worked out from its values.
+
+# COMMAND ----------
+
+display(issues.select(*keys, "status", "mismatched_columns", "suggestion").orderBy("status", *keys))
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ### What to check
+# MAGIC **Data mismatch** - same row, different values
+# MAGIC - Constant % difference: tax, FX rate, discount or unit conversion applied differently.
+# MAGIC - Small differences (< 1): rounding - compare ROUND/CAST precision and when rounding happens.
+# MAGIC - Sign flipped: debit/credit or returns sign convention. x100 / x1000: percent vs fraction, cents, thousands.
+# MAGIC - Null vs 0 or blank: COALESCE / NULL handling, lookup joins with no match.
+# MAGIC - Text differs only in case/spaces: formatting (TRIM/UPPER), not a data defect.
+# MAGIC - Otherwise: aggregation level (SUM vs AVG, double counting), business-rule changes, source of truth.
+# MAGIC
+# MAGIC **Missing in migrated** - legacy rows the migrated report does not return
+# MAGIC - Filters (status, region, active/deleted flags); INNER JOINs that drop unmatched rows (try LEFT JOIN).
+# MAGIC - Date range, cut-off day, fiscal vs calendar month, time zone; incomplete loads for the period.
+# MAGIC - Key columns reformatted ('2025-06' vs '2025-06-01', leading zeros).
+# MAGIC
+# MAGIC **Extra in migrated** - rows only the migrated report returns
+# MAGIC - Test or dummy data; a missing exclusion filter (cancelled, deleted, inactive rows).
+# MAGIC - Join fan-out (one-to-many joins); a wider or open date range; changed key values.
 
 # COMMAND ----------
 
