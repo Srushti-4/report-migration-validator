@@ -95,6 +95,29 @@ def coerce_decimals(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def parse_rename(text: str | None) -> dict[str, str]:
+    """Parse "old=new, old2=new2" (legacy name = migrated name) into a dict."""
+    mapping: dict[str, str] = {}
+    for part in (text or "").split(","):
+        if not part.strip():
+            continue
+        old, sep, new = part.partition("=")
+        if not sep or not old.strip() or not new.strip():
+            raise ValueError(f"Bad rename '{part.strip()}': use legacy_name=migrated_name.")
+        mapping[old.strip()] = new.strip()
+    return mapping
+
+
+def apply_rename(migrated: pd.DataFrame, rename: dict[str, str] | None) -> pd.DataFrame:
+    """Give renamed migrated columns their legacy names so they are compared."""
+    if not rename:
+        return migrated
+    unknown = [new for new in rename.values() if new not in migrated.columns]
+    if unknown:
+        raise ValueError(f"Renamed column(s) {unknown} not found in the migrated report.")
+    return migrated.rename(columns={new: old for old, new in rename.items()})
+
+
 def _check_inputs(legacy: pd.DataFrame, migrated: pd.DataFrame, keys: list[str]) -> None:
     if not keys:
         raise ValueError("At least one key column is required.")
@@ -122,11 +145,15 @@ def compare_reports(
     measures: list[str] | None = None,
     abs_tol: float = 0.01,
     rel_tol: float = 0.0,
+    rename: dict[str, str] | None = None,
 ) -> ComparisonResult:
     """Compare two report extracts.
 
     abs_tol / rel_tol: a measure counts as equal when |migrated - legacy| <= max(abs_tol, rel_tol * |legacy|).
+    rename: {legacy_name: migrated_name} for columns renamed during the migration.
+    A legacy column that is absent from the migrated report fails the comparison.
     """
+    migrated = apply_rename(migrated, rename)
     _check_inputs(legacy, migrated, keys)
     legacy = normalise_keys(coerce_decimals(legacy), keys)
     migrated = normalise_keys(coerce_decimals(migrated), keys)
@@ -137,6 +164,8 @@ def compare_reports(
                 f"The {name} report has {n} duplicate row(s) for keys {keys} once key types are normalised."
             )
 
+    dropped = [c for c in legacy.columns if c not in migrated.columns and c not in keys]
+    added = [c for c in migrated.columns if c not in legacy.columns and c not in keys]
     common = [c for c in legacy.columns if c in migrated.columns and c not in keys]
     if measures is None:
         measures = [
@@ -198,7 +227,9 @@ def compare_reports(
         "missing_in_migrated": counts.get(MISSING, 0),
         "extra_in_migrated": counts.get(EXTRA, 0),
         "match_rate_pct": round(matched / total_keys * 100, 2) if total_keys else 100.0,
-        "passed": matched == total_keys,
+        "columns_missing_in_migrated": dropped,
+        "columns_extra_in_migrated": added,
+        "passed": matched == total_keys and not dropped,
         "tolerance": {"abs_tol": abs_tol, "rel_tol": rel_tol},
     }
     return ComparisonResult(keys, measures, attributes, merged, measure_totals, summary)

@@ -18,6 +18,7 @@ Built from real report-migration testing work: instead of eyeballing two spreads
 | Rounding / offsets | *all differences below 1 — rounding or precision change* |
 | Text drift | *owner differs only in case/whitespace — formatting, not data* |
 | Totals | *Total cost changed -5.42%* |
+| Dropped columns | *discount is missing in the migrated report* - fails the run unless mapped with a rename |
 
 **Entitlement testing** (row-level access): run the report as each role and confirm every role sees exactly its allowed rows.
 
@@ -71,6 +72,7 @@ python -m validator.cli --legacy legacy.csv --migrated migrated.csv --keys month
 | `--measures` | Numeric columns to compare (default: all shared numeric columns) |
 | `--tolerance` | Absolute tolerance for numbers (default `0.01`) |
 | `--rel-tol` | Relative tolerance, e.g. `0.001` = within 0.1% of the legacy value |
+| `--rename` | Columns renamed in the migration, `legacy=migrated`, e.g. `revenue=net_revenue` |
 | `--ai` | Add a Claude root-cause review |
 | `--out`, `--issues-csv` | Write the Markdown report / the non-matching rows |
 

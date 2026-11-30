@@ -6,7 +6,8 @@ import pandas as pd
 import pytest
 
 from validator.cli import main
-from validator.compare import compare_reports, key_text
+from validator.compare import compare_reports, key_text, parse_rename
+from validator.explain import build_findings
 from validator.entitlements import check_entitlements, summary_frame
 from validator.sources import read_databricks_table
 
@@ -96,3 +97,54 @@ def test_cli_reads_excel_and_rel_tol(tmp_path):
     base = ["--legacy", str(lp), "--migrated", str(mp), "--keys", "k"]
     assert main(base) == 1
     assert main(base + ["--rel-tol", "0.001"]) == 0
+
+
+def _pair():
+    legacy = pd.DataFrame({"k": ["a", "b"], "revenue": [1.0, 2.0], "discount": [0.1, 0.2]})
+    migrated = pd.DataFrame({"k": ["a", "b"], "net_revenue": [1.0, 2.0], "discount": [0.1, 0.2]})
+    return legacy, migrated
+
+
+def test_dropped_or_renamed_column_fails():
+    legacy, migrated = _pair()
+    result = compare_reports(legacy, migrated, ["k"])
+    assert not result.passed
+    assert result.summary["columns_missing_in_migrated"] == ["revenue"]
+    assert result.summary["columns_extra_in_migrated"] == ["net_revenue"]
+    assert "Columns missing in migrated report" in [f["title"] for f in build_findings(result)]
+
+
+def test_rename_maps_column_and_compares_it():
+    legacy, migrated = _pair()
+    result = compare_reports(legacy, migrated, ["k"], rename={"revenue": "net_revenue"})
+    assert result.passed and "revenue" in result.measures
+    migrated.loc[0, "net_revenue"] = 5.0
+    assert not compare_reports(legacy, migrated, ["k"], rename={"revenue": "net_revenue"}).passed
+
+
+def test_new_column_in_migrated_is_info_only():
+    legacy, migrated = _pair()
+    migrated["revenue"] = migrated.pop("net_revenue")
+    migrated["load_ts"] = "2025-01-01"
+    result = compare_reports(legacy, migrated, ["k"])
+    assert result.passed
+    assert [f["severity"] for f in build_findings(result)] == ["info", "info"]
+
+
+def test_parse_rename():
+    assert parse_rename(" a=b , c = d ,") == {"a": "b", "c": "d"}
+    assert parse_rename(None) == {}
+    with pytest.raises(ValueError):
+        parse_rename("a")
+    with pytest.raises(ValueError):
+        compare_reports(*_pair(), ["k"], rename={"revenue": "nope"})
+
+
+def test_cli_rename_flag(tmp_path):
+    legacy, migrated = _pair()
+    lp, mp = tmp_path / "l.csv", tmp_path / "m.csv"
+    legacy.to_csv(lp, index=False)
+    migrated.to_csv(mp, index=False)
+    base = ["--legacy", str(lp), "--migrated", str(mp), "--keys", "k"]
+    assert main(base) == 1
+    assert main(base + ["--rename", "revenue=net_revenue"]) == 0

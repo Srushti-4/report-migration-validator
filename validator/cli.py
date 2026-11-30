@@ -5,7 +5,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .compare import compare_reports
+from .compare import compare_reports, parse_rename
 from .explain import ai_explanation, build_findings, to_markdown
 from .sample_data import KEYS, make_reports
 from .sources import read_table_file
@@ -22,6 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tolerance", type=float, default=0.01, help="absolute tolerance for numbers (default 0.01)")
     p.add_argument("--rel-tol", type=float, default=0.0,
                    help="relative tolerance, e.g. 0.001 = 0.1%% of the legacy value (default 0)")
+    p.add_argument("--rename", help="columns renamed in the migration, legacy=migrated, e.g. revenue=net_revenue")
     p.add_argument("--ai", action="store_true", help="add an AI root-cause review from Claude")
     p.add_argument("--out", type=Path, help="write the Markdown report here")
     p.add_argument("--issues-csv", type=Path, help="write the non-matching rows here")
@@ -43,7 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     measures = [m.strip() for m in a.measures.split(",")] if a.measures else None
 
     try:
-        result = compare_reports(legacy, migrated, keys, measures, abs_tol=a.tolerance, rel_tol=a.rel_tol)
+        result = compare_reports(legacy, migrated, keys, measures, abs_tol=a.tolerance, rel_tol=a.rel_tol,
+                                 rename=parse_rename(a.rename))
     except ValueError as e:
         p.error(str(e))
     findings = build_findings(result)

@@ -20,7 +20,15 @@ jobs:
       - run: python -m pytest -q
       - name: Validate sample reports (expected to FAIL - 4 planted defects)
         run: |
-          python -m validator.cli --sample --out validation_report.md && exit 1 || echo "Validator correctly reported FAIL"
+          set +e
+          python -m validator.cli --sample --out validation_report.md
+          code=$?
+          set -e
+          # Exit 1 = FAIL verdict. Anything else (0 = PASS, 2 = bad arguments) is wrong;
+          # a crash also exits 1 but writes no report, so the grep catches it.
+          test "$code" -eq 1 || { echo "Expected exit code 1 (FAIL), got $code"; exit 1; }
+          grep -q "Verdict: FAIL" validation_report.md
+          echo "Validator correctly reported FAIL"
       - uses: actions/upload-artifact@v4
         with:
           name: validation-report-py${{ matrix.python-version }}

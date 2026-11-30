@@ -6,7 +6,7 @@ import hashlib
 import pandas as pd
 import streamlit as st
 
-from validator.compare import EXTRA, MISMATCH, MISSING, compare_reports
+from validator.compare import EXTRA, MISMATCH, MISSING, apply_rename, compare_reports, parse_rename
 from validator.entitlements import check_entitlements, sample_entitlement_case, summary_frame
 from validator.explain import ai_explanation, build_findings, to_markdown
 from validator.sample_data import KEYS, make_reports
@@ -93,6 +93,12 @@ def comparison_tab():
     legacy, migrated, default_keys = src
     with st.sidebar:
         st.header("Settings")
+        renames = st.text_input("Renamed columns (legacy=migrated, comma-separated)",
+                                placeholder="revenue=net_revenue", key="cmp_rename")
+        try:
+            migrated = apply_rename(migrated, parse_rename(renames))
+        except ValueError as e:
+            st.error(str(e))
         shared = [c for c in legacy.columns if c in migrated.columns]
         keys = st.multiselect("Key columns (identify one row)", shared,
                               default=[k for k in default_keys if k in shared])
@@ -119,7 +125,13 @@ def comparison_tab():
             if s["passed"]:
                 st.success(f"PASS - all {s['compared_keys']} keys match within tolerance.")
             else:
-                st.error(f"FAIL - {s['compared_keys'] - s['matched']} of {s['compared_keys']} keys need attention.")
+                parts = []
+                if s["compared_keys"] - s["matched"]:
+                    parts.append(f"{s['compared_keys'] - s['matched']} of {s['compared_keys']} keys need attention")
+                if s["columns_missing_in_migrated"]:
+                    parts.append(f"{len(s['columns_missing_in_migrated'])} column(s) missing in migrated: "
+                                 + ", ".join(s["columns_missing_in_migrated"]))
+                st.error("FAIL - " + "; ".join(parts) + ".")
 
             c = st.columns(5)
             c[0].metric("Match rate", f"{s['match_rate_pct']}%")

@@ -66,9 +66,18 @@ def build_findings(result: ComparisonResult) -> list[dict]:
     s, rows, keys = result.summary, result.rows, result.keys
     findings: list[dict] = []
 
+    dropped, added = s.get("columns_missing_in_migrated", []), s.get("columns_extra_in_migrated", [])
+    if dropped:
+        findings.append({"severity": "high", "title": "Columns missing in migrated report",
+                         "detail": f"{', '.join(dropped)} - dropped, or renamed (map renamed columns "
+                                   "so they are compared)."})
+    if added:
+        findings.append({"severity": "info", "title": "New columns in migrated report",
+                         "detail": f"{', '.join(added)} - not compared."})
+
     if s["passed"]:
-        findings.append({"severity": "info", "title": "Reports match",
-                         "detail": f"All {s['compared_keys']} keys match within tolerance."})
+        findings.insert(0, {"severity": "info", "title": "Reports match",
+                            "detail": f"All {s['compared_keys']} keys match within tolerance."})
         return findings
 
     if s["legacy_rows"] != s["migrated_rows"]:
@@ -184,6 +193,8 @@ def to_markdown(result: ComparisonResult, findings: list[dict], narrative: str |
         f"- Keys: {', '.join(result.keys)}",
         f"- Measures (tolerance {s['tolerance']['abs_tol']}): {', '.join(result.measures) or '-'}",
         f"- Legacy rows: {s['legacy_rows']} | Migrated rows: {s['migrated_rows']}",
+        f"- Columns missing in migrated: {', '.join(s.get('columns_missing_in_migrated', [])) or '-'} | "
+        f"New in migrated: {', '.join(s.get('columns_extra_in_migrated', [])) or '-'}",
         f"- Mismatched: {s['mismatched']} | Missing in migrated: {s['missing_in_migrated']} | "
         f"Extra in migrated: {s['extra_in_migrated']}",
         "",
