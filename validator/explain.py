@@ -198,6 +198,13 @@ def build_findings(result: ComparisonResult) -> list[dict]:
         severity = "high" if is_measure else ("info" if pattern and "formatting" in pattern else "medium")
         findings.append({"severity": severity, "title": f"Column '{col}' does not match", "detail": detail})
 
+    if result.profile is not None:
+        for _, p in result.profile[result.profile["flags"] != ""].iterrows():
+            if p["column"] in keys:
+                continue
+            findings.append({"severity": "medium", "title": f"Column profile changed: '{p['column']}'",
+                             "detail": p["flags"] + "."})
+
     for _, t in result.measure_totals.iterrows():
         if t["difference_pct"] not in (None, 0) and not pd.isna(t["difference_pct"]) and abs(t["difference_pct"]) >= 0.01:
             findings.append({"severity": "medium", "title": f"Total '{t['measure']}' changed",
@@ -278,7 +285,8 @@ def to_markdown(result: ComparisonResult, findings: list[dict], narrative: str |
         f"**Verdict: {verdict}** - match rate {s['match_rate_pct']}% "
         f"({s['matched']} of {s['compared_keys']} keys)",
         "",
-        f"- Keys: {', '.join(result.keys)}",
+        f"- Keys: {', '.join(result.keys)}"
+        + (" (summary-level comparison: totals per group)" if s.get("level") == "summary" else ""),
         f"- Measures (tolerance {s['tolerance']['abs_tol']}): {', '.join(result.measures) or '-'}",
         f"- Legacy rows: {s['legacy_rows']} | Migrated rows: {s['migrated_rows']}",
         f"- Columns missing in migrated: {', '.join(s.get('columns_missing_in_migrated', [])) or '-'} | "
@@ -300,6 +308,10 @@ def to_markdown(result: ComparisonResult, findings: list[dict], narrative: str |
     lines += ["", "## Findings", ""]
     for f in findings:
         lines.append(f"- **[{f['severity'].upper()}] {f['title']}** - {f['detail']}")
+    if result.profile is not None and (result.profile["flags"] != "").any():
+        lines += ["", "## Column profile changes", "", "| Column | Change |", "|---|---|"]
+        for _, p in result.profile[result.profile["flags"] != ""].iterrows():
+            lines.append(f"| {p['column']} | {p['flags']} |")
     present = [st for st in (MISMATCH, MISSING, EXTRA) if s.get({MISMATCH: "mismatched", MISSING: "missing_in_migrated",
                                                                   EXTRA: "extra_in_migrated"}[st], 0)]
     if present:

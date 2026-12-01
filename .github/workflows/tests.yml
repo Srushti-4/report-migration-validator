@@ -29,7 +29,17 @@ jobs:
           test "$code" -eq 1 || { echo "Expected exit code 1 (FAIL), got $code"; exit 1; }
           grep -q "Verdict: FAIL" validation_report.md
           echo "Validator correctly reported FAIL"
+      - name: Batch-validate the sample config (expected to FAIL - 3 of 4 reports)
+        run: |
+          set +e
+          python -m validator.batch sample_data/reports.toml --out-dir batch_results
+          code=$?
+          set -e
+          test "$code" -eq 1 || { echo "Expected exit code 1 (FAIL), got $code"; exit 1; }
+          grep -q "3 fail" batch_results/index.html
       - uses: actions/upload-artifact@v4
         with:
           name: validation-report-py${{ matrix.python-version }}
-          path: validation_report.md
+          path: |
+            validation_report.md
+            batch_results/

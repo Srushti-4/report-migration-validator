@@ -20,6 +20,16 @@ Built from real report-migration testing work: instead of eyeballing two spreads
 | Totals | *Total cost changed -5.42%* |
 | Dropped columns | *discount is missing in the migrated report* - fails the run unless mapped with a rename |
 
+**Beyond row-by-row checks**
+
+| Feature | What it does |
+|---|---|
+| Batch runs | Validate a whole migration - dozens of report pairs from one config file - and get one pass/fail summary page |
+| Key detection | Finds the smallest set of columns that identifies one row, so you don't have to guess the keys |
+| Column profiling | Compares blanks, distinct values and min/max per column: catches blank columns, new values like `'TEST'`, shifted date ranges and type changes |
+| Totals per group | Compares sums per group (e.g. region x month) when the reports are built at different levels of detail, such as daily vs monthly |
+| HTML report | A self-contained, shareable report - findings, profile, checklist and rows to review with suggestions |
+
 **Entitlement testing** (row-level access): run the report as each role and confirm every role sees exactly its allowed rows.
 
 | Check | Example finding |
@@ -48,6 +58,9 @@ migrated report┘    + tolerance checks     └─> Claude review: verdict, lik
 - `validator/entitlements.py` — row-level access tests per role
 - `app.py` — Streamlit web app: comparison + entitlement tabs, issue charts, downloads
 - `validator/cli.py` — command line, exits 1 on FAIL so it can gate a CI/CD job
+- `validator/batch.py` — validate many report pairs from a TOML config; writes `index.html` + one report per pair
+- `validator/keys.py` — key detection · `validator/profile.py` — column profiling
+- `validator/html_report.py` — self-contained HTML report
 - `databricks/validate_report_migration.py` — PySpark notebook for full-size tables, writes a Delta results table
 - `tests/` — pytest suite, run on every push by GitHub Actions (`.github/workflows/tests.yml`)
 
@@ -79,6 +92,9 @@ python -m validator.cli --legacy legacy.csv --migrated migrated.csv --keys month
 | `--measures` | Numeric columns to compare (default: all shared numeric columns) |
 | `--tolerance` | Absolute tolerance for numbers (default `0.01`) |
 | `--rel-tol` | Relative tolerance, e.g. `0.001` = within 0.1% of the legacy value |
+| `--keys` (optional) | Leave out to detect the keys automatically |
+| `--group-by`, `--date-col`, `--grain` | Compare totals per group instead of rows, e.g. `--group-by region --date-col day --grain month` |
+| `--html` | Write a self-contained HTML report |
 | `--rename` | Columns renamed in the migration, `legacy=migrated`, e.g. `revenue=net_revenue` |
 | `--ai` | Add a Claude root-cause review |
 | `--out`, `--issues-csv` | Write the Markdown report / the non-matching rows |
@@ -88,6 +104,33 @@ The command exits with code `1` on FAIL, so it can gate a CI/CD pipeline.
 ```bash
 python -m validator.cli --legacy legacy.xlsx --sheet Sales --migrated migrated.csv --keys month,region --rel-tol 0.001
 ```
+
+### Validate a whole migration (batch)
+
+List every report pair in a TOML file - see [`sample_data/reports.toml`](sample_data/reports.toml):
+
+```toml
+[[report]]
+name = "Monthly sales"
+legacy = "legacy_sales.csv"            # or legacy_table = "catalog.schema.table"
+migrated = "migrated_sales.xlsx"
+keys = ["month", "region", "product"]  # optional - detected when left out
+rename = { revenue = "net_revenue" }   # optional
+
+[[report]]
+name = "Sales by region (daily vs monthly)"
+legacy = "daily_sales.csv"
+migrated = "monthly_sales.csv"
+group_by = ["region"]
+date_col = "day"
+grain = "month"
+```
+
+```bash
+python -m validator.batch sample_data/reports.toml --out-dir results
+```
+
+It prints a pass/fail table, writes `results/index.html` (a summary page linking one HTML report per pair) and `summary.csv`, and exits 1 if any report fails - one bad file is reported as ERROR without stopping the run.
 
 ### Read straight from Databricks
 

@@ -6,9 +6,12 @@ import hashlib
 import pandas as pd
 import streamlit as st
 
-from validator.compare import EXTRA, MISMATCH, MISSING, apply_rename, compare_reports, parse_rename
+from validator.compare import (EXTRA, GRAINS, MISMATCH, MISSING, apply_rename, compare_aggregated,
+                               compare_reports, parse_rename)
 from validator.entitlements import check_entitlements, sample_entitlement_case, summary_frame
 from validator.explain import CHECKLIST, ai_explanation, build_findings, issues_with_suggestions, to_markdown
+from validator.html_report import to_html
+from validator.keys import suggest_keys
 from validator.sample_data import KEYS, make_reports
 from validator.sources import databricks_settings, excel_sheets, read_databricks_table, read_table_file
 
@@ -71,7 +74,11 @@ def pick_source(prefix: str):
     # Return instead of st.stop(): stopping here would also blank the Entitlement tab.
     if legacy is None or migrated is None:
         return None
-    default_keys = [c for c in legacy.columns if not pd.api.types.is_numeric_dtype(legacy[c])][:3]
+    default_keys = suggest_keys(legacy, migrated)
+    if default_keys:
+        st.caption(f"Detected key columns: {', '.join(default_keys)} (the smallest unique combination).")
+    else:
+        st.caption("No unique key combination found - pick keys, or compare totals per group.")
     return legacy, migrated, default_keys
 
 
@@ -100,9 +107,21 @@ def comparison_tab():
         except ValueError as e:
             st.error(str(e))
         shared = [c for c in legacy.columns if c in migrated.columns]
-        keys = st.multiselect("Key columns (identify one row)", shared,
-                              default=[k for k in default_keys if k in shared])
-        numeric = [c for c in shared if c not in keys and pd.api.types.is_numeric_dtype(legacy[c])]
+        level = st.radio("Compare", ["Row by row", "Totals per group"], horizontal=True, key="cmp_level",
+                         help="Totals per group: use when the reports are built at different levels of "
+                              "detail (e.g. daily vs monthly) or have no shared row key.")
+        date_col = grain = None
+        if level == "Row by row":
+            keys = st.multiselect("Key columns (identify one row)", shared,
+                                  default=[k for k in default_keys if k in shared])
+        else:
+            keys = st.multiselect("Group by", shared, default=[k for k in default_keys if k in shared][:1])
+            date_opts = ["(none)"] + [c for c in shared if c not in keys]
+            date_pick = st.selectbox("Roll up a date column (optional)", date_opts, key="cmp_date")
+            if date_pick != "(none)":
+                date_col = date_pick
+                grain = st.selectbox("to", list(GRAINS), index=1, key="cmp_grain")
+        numeric = [c for c in shared if c not in keys and c != date_col and pd.api.types.is_numeric_dtype(legacy[c])]
         measures = st.multiselect("Numeric measures", numeric, default=numeric)
         tol = st.number_input("Tolerance for numbers (absolute)", min_value=0.0, value=0.01, step=0.01, format="%.4f")
         rel_pct = st.number_input("Tolerance for numbers (% of legacy value)", min_value=0.0, value=0.0,
@@ -110,11 +129,16 @@ def comparison_tab():
                                   help="A value matches when it is within the absolute OR the % tolerance, "
                                        "whichever is larger. E.g. 0.1 = within 0.1%.")
 
-    if not keys:
-        st.warning("Choose at least one key column in the sidebar.")
+    if not keys and not date_col:
+        st.warning("Choose at least one key (or group-by) column in the sidebar.")
     else:
         try:
-            result = compare_reports(legacy, migrated, keys, measures, abs_tol=tol, rel_tol=rel_pct / 100)
+            if level == "Row by row":
+                result = compare_reports(legacy, migrated, keys, measures, abs_tol=tol, rel_tol=rel_pct / 100)
+            else:
+                result = compare_aggregated(legacy, migrated, keys, measures, date_col, grain,
+                                            abs_tol=tol, rel_tol=rel_pct / 100)
+                keys = result.keys
         except ValueError as e:
             st.error(str(e))
             result = None
@@ -177,6 +201,14 @@ def comparison_tab():
             elif text:
                 st.markdown(text)
 
+            prof = result.profile
+            if prof is not None and not prof.empty:
+                flagged = int((prof["flags"] != "").sum())
+                with st.expander(f"Column profile - {flagged} column(s) changed", expanded=bool(flagged)):
+                    st.caption("Blanks, distinct values and ranges per column. Catches blank columns, new "
+                               "category values and shifted ranges even when rows can't be matched.")
+                    st.dataframe(prof.sort_values("flags", key=lambda f: f == ""), hide_index=True, width="stretch")
+
             st.subheader("What to check")
             counts_by_status = {MISMATCH: s["mismatched"], MISSING: s["missing_in_migrated"],
                                 EXTRA: s["extra_in_migrated"]}
@@ -195,7 +227,9 @@ def comparison_tab():
             ]
             st.dataframe(show[[c for c in cols if c in show.columns]], hide_index=True, width="stretch")
 
-            d1, d2 = st.columns(2)
+            d0, d1, d2 = st.columns(3)
+            d0.download_button("Download report (HTML)", to_html(result, findings, text),
+                               file_name="validation_report.html", mime="text/html")
             d1.download_button("Download report (Markdown)", to_markdown(result, findings, text),
                                file_name="validation_report.md", mime="text/markdown")
             d2.download_button("Download rows to review (CSV)", issues.to_csv(index=False),

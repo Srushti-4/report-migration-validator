@@ -14,6 +14,8 @@ from decimal import Decimal
 import numpy as np
 import pandas as pd
 
+from .profile import profile_columns
+
 MATCH = "match"
 MISMATCH = "mismatch"
 MISSING = "missing_in_migrated"
@@ -28,6 +30,7 @@ class ComparisonResult:
     rows: pd.DataFrame          # one row per key: status, mismatched_columns, legacy/migrated/diff columns
     measure_totals: pd.DataFrame
     summary: dict
+    profile: pd.DataFrame | None = None  # column profile (blanks, distinct values, ranges) - see profile.py
 
     @property
     def passed(self) -> bool:
@@ -40,7 +43,9 @@ class ComparisonResult:
     def issue_counts(self, by: str) -> pd.DataFrame:
         """Issue rows per value of `by`, one column per status (for charts)."""
         issues = self.issues()
-        table = issues.pivot_table(index=by, columns="status", values=self.keys[0], aggfunc="count", fill_value=0)
+        # size() rather than pivot_table(values=keys[0]): with a single key, `by` and the value column
+        # are the same column and pandas refuses to group by it.
+        table = issues.groupby([by, "status"]).size().unstack(fill_value=0)
         for s in (MISMATCH, MISSING, EXTRA):
             if s not in table.columns:
                 table[s] = 0
@@ -154,6 +159,7 @@ def compare_reports(
     A legacy column that is absent from the migrated report fails the comparison.
     """
     migrated = apply_rename(migrated, rename)
+    profile = profile_columns(coerce_decimals(legacy), coerce_decimals(migrated))
     _check_inputs(legacy, migrated, keys)
     legacy = normalise_keys(coerce_decimals(legacy), keys)
     migrated = normalise_keys(coerce_decimals(migrated), keys)
@@ -232,4 +238,74 @@ def compare_reports(
         "passed": matched == total_keys and not dropped,
         "tolerance": {"abs_tol": abs_tol, "rel_tol": rel_tol},
     }
-    return ComparisonResult(keys, measures, attributes, merged, measure_totals, summary)
+    return ComparisonResult(keys, measures, attributes, merged, measure_totals, summary, profile)
+
+
+# ---------------------------------------------------------------- summary-level comparison
+
+GRAINS = {"day": "D", "month": "M", "quarter": "Q", "year": "Y"}
+ROW_COUNT = "row_count"
+
+
+def rollup(df: pd.DataFrame, group_by: list[str], measures: list[str],
+           date_col: str | None = None, grain: str | None = None) -> pd.DataFrame:
+    """Sum `measures` per `group_by` (plus a row_count), optionally truncating `date_col` to a grain."""
+    df = coerce_decimals(df)
+    group_by = list(group_by)
+    if date_col and grain:
+        if grain not in GRAINS:
+            raise ValueError(f"Unknown grain '{grain}': use one of {', '.join(GRAINS)}.")
+        if date_col not in df.columns:
+            raise ValueError(f"Date column '{date_col}' not found.")
+        dates = pd.to_datetime(df[date_col], errors="coerce")
+        bad = int((dates.isna() & df[date_col].notna()).sum())
+        if bad:
+            raise ValueError(f"{bad} value(s) in '{date_col}' are not dates.")
+        df = df.assign(**{date_col: dates.dt.to_period(GRAINS[grain]).astype(str)})
+        if date_col not in group_by:
+            group_by = [date_col] + group_by
+    missing = [c for c in group_by + list(measures) if c not in df.columns]
+    if missing:
+        raise ValueError(f"Column(s) {missing} not found.")
+    grouped = df.groupby(group_by, dropna=False)
+    out = grouped[list(measures)].sum(min_count=1) if measures else pd.DataFrame(index=grouped.size().index)
+    out[ROW_COUNT] = grouped.size()
+    return out.reset_index()
+
+
+def compare_aggregated(
+    legacy: pd.DataFrame,
+    migrated: pd.DataFrame,
+    group_by: list[str],
+    measures: list[str] | None = None,
+    date_col: str | None = None,
+    grain: str | None = None,
+    abs_tol: float = 0.01,
+    rel_tol: float = 0.0,
+    rename: dict[str, str] | None = None,
+) -> ComparisonResult:
+    """Compare the reports on totals per group instead of row by row.
+
+    Use it when the two reports are built at different levels of detail (e.g. daily vs monthly)
+    or have no shared row key: both sides are summed per `group_by` (dates optionally truncated
+    to `grain`) and the totals, plus a row count per group, are compared.
+    """
+    migrated = apply_rename(migrated, rename)
+    if not group_by and not (date_col and grain):
+        raise ValueError("Choose at least one column to group by.")
+    excluded = set(group_by) | {date_col}
+    if measures is None:
+        measures = [c for c in legacy.columns if c in migrated.columns and c not in excluded
+                    and pd.api.types.is_numeric_dtype(coerce_decimals(legacy[[c]])[c])
+                    and pd.api.types.is_numeric_dtype(coerce_decimals(migrated[[c]])[c])]
+    lost = [m for m in measures if m not in migrated.columns]
+    if lost:
+        raise ValueError(f"Measure(s) {lost} not found in the migrated report.")
+    lr = rollup(legacy, group_by, measures, date_col, grain)
+    mr = rollup(migrated, group_by, measures, date_col, grain)
+    keys = [c for c in lr.columns if c not in measures and c != ROW_COUNT]
+    result = compare_reports(lr, mr, keys, list(measures) + [ROW_COUNT], abs_tol=abs_tol, rel_tol=rel_tol)
+    result.summary["level"] = "summary"
+    result.summary["group_by"] = keys
+    result.profile = profile_columns(coerce_decimals(legacy), coerce_decimals(migrated))
+    return result

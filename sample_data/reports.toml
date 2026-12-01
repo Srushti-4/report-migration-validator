@@ -1,0 +1,31 @@
+# Batch example:  python -m validator.batch sample_data/reports.toml --out-dir results
+# Paths are relative to this file.
+
+[defaults]
+abs_tol = 0.01
+
+[[report]]
+name = "Monthly sales - row by row"
+legacy = "legacy_sales_report.csv"
+migrated = "migrated_sales_report.csv"
+keys = ["month", "region", "product"]
+
+[[report]]
+name = "Monthly sales - keys detected"
+legacy = "legacy_sales_report.csv"
+migrated = "migrated_sales_report.csv"
+# no keys: the validator finds the smallest unique column combination
+
+[[report]]
+name = "Sales by region - totals"
+legacy = "legacy_sales_report.csv"
+migrated = "migrated_sales_report.csv"
+group_by = ["region"]
+measures = ["units", "revenue", "cost"]
+rel_tol = 0.001
+
+[[report]]
+name = "Legacy self-check (should pass)"
+legacy = "legacy_sales_report.csv"
+migrated = "legacy_sales_report.csv"
+keys = ["month", "region", "product"]
