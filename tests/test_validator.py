@@ -49,7 +49,7 @@ def test_tolerance_absorbs_small_differences():
     legacy = pd.DataFrame({"id": [1, 2], "amount": [10.00, 20.00]})
     migrated = pd.DataFrame({"id": [1, 2], "amount": [10.004, 20.5]})
     result = compare_reports(legacy, migrated, ["id"], abs_tol=0.01)
-    status = dict(zip(result.rows["id"], result.rows["status"]))
+    status = dict(zip(result.rows["id"], result.rows["status"], strict=True))
     assert status == {"1": MATCH, "2": MISMATCH}
 
 
@@ -74,5 +74,5 @@ def test_duplicate_keys_are_rejected():
 def test_extra_and_missing_statuses():
     legacy = pd.DataFrame({"id": [1, 2], "v": [1, 2]})
     migrated = pd.DataFrame({"id": [2, 3], "v": [2, 3]})
-    status = dict(zip(*compare_reports(legacy, migrated, ["id"]).rows[["id", "status"]].T.values))
+    status = dict(zip(*compare_reports(legacy, migrated, ["id"]).rows[["id", "status"]].T.values, strict=True))
     assert status == {"1": MISSING, "2": MATCH, "3": EXTRA}

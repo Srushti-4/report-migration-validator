@@ -6,7 +6,6 @@ from validator.entitlements import ALL, check_entitlements, sample_entitlement_c
 from validator.sample_data import KEYS, make_reports
 from validator.sources import read_databricks_table, read_table_file, validate_table_name
 
-
 # ---------- Excel / CSV input
 
 def test_excel_and_csv_round_trip(tmp_path):

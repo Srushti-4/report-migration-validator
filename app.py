@@ -6,8 +6,16 @@ import hashlib
 import pandas as pd
 import streamlit as st
 
-from validator.compare import (EXTRA, GRAINS, MISMATCH, MISSING, apply_rename, compare_aggregated,
-                               compare_reports, parse_rename)
+from validator.compare import (
+    EXTRA,
+    GRAINS,
+    MISMATCH,
+    MISSING,
+    apply_rename,
+    compare_aggregated,
+    compare_reports,
+    parse_rename,
+)
 from validator.entitlements import check_entitlements, sample_entitlement_case, summary_frame
 from validator.explain import CHECKLIST, ai_explanation, build_findings, issues_with_suggestions, to_markdown
 from validator.html_report import to_html

@@ -1,0 +1,27 @@
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+# E731: small lambdas are used as local helpers.
+# E741: `l` / `m` consistently mean legacy / migrated throughout the code.
+ignore = ["E731", "E741"]
+
+[tool.ruff.lint.per-file-ignores]
+# Databricks notebooks get spark, dbutils and display from the runtime.
+"databricks/*.py" = ["F821", "E402", "I001"]
+# Inline CSS and sample rows read better on one line.
+"validator/html_report.py" = ["E501"]
+"validator/sample_data.py" = ["E501"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["validator"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = false

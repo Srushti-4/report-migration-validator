@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import sys
 import tomllib
 from html import escape
 from pathlib import Path
@@ -135,7 +134,7 @@ def index_html(summary: pd.DataFrame) -> str:
         cls = {"PASS": "info", "FAIL": "high"}.get(r.verdict, "high")
         num = lambda v: "" if v is None or pd.isna(v) else f"{v:g}"
         body += (f"<tr><td>{name}</td><td><span class='sev {cls}'>{r.verdict}</span></td>"
-                 f"<td class='num'>{num(r.match_rate_pct)}{'%' if r.match_rate_pct is not None and not pd.isna(r.match_rate_pct) else ''}</td>"
+                 f"<td class='num'>{num(r.match_rate_pct)}{'' if num(r.match_rate_pct) == '' else '%'}</td>"
                  f"<td class='num'>{num(r.mismatched)}</td><td class='num'>{num(r.missing_in_migrated)}</td>"
                  f"<td class='num'>{num(r.extra_in_migrated)}</td><td>{escape(r.columns_missing)}</td>"
                  f"<td>{escape(r.keys or r.detail)}</td></tr>")

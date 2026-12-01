@@ -101,7 +101,8 @@ CHECKLIST = {
 
 def _num_hint(l, r) -> str:
     if pd.isna(l) or pd.isna(r):
-        return "blank on the " + ("legacy" if pd.isna(l) else "migrated") + " side - check NULL handling or a lookup join"
+        side = "legacy" if pd.isna(l) else "migrated"
+        return f"blank on the {side} side - check NULL handling or a lookup join"
     l, r = float(l), float(r)
     if l == 0 or r == 0:
         return f"{l:g} vs {r:g} - check NULL-vs-0 handling or a missing component in the calculation"
@@ -179,7 +180,8 @@ def build_findings(result: ComparisonResult) -> list[dict]:
             where = _concentration(sub, keys)
             detail = f"{len(sub)} row(s)."
             if where:
-                detail += " Concentrated in " + "; ".join(where) + " - check filters, joins or date cut-offs for this slice."
+                detail += (" Concentrated in " + "; ".join(where)
+                           + " - check filters, joins or date cut-offs for this slice.")
             findings.append({"severity": sev, "title": title, "detail": detail})
 
     mism = rows[rows["status"] == MISMATCH]
@@ -206,9 +208,10 @@ def build_findings(result: ComparisonResult) -> list[dict]:
                              "detail": p["flags"] + "."})
 
     for _, t in result.measure_totals.iterrows():
-        if t["difference_pct"] not in (None, 0) and not pd.isna(t["difference_pct"]) and abs(t["difference_pct"]) >= 0.01:
+        pct = t["difference_pct"]
+        if pct not in (None, 0) and not pd.isna(pct) and abs(pct) >= 0.01:
             findings.append({"severity": "medium", "title": f"Total '{t['measure']}' changed",
-                             "detail": f"{t['legacy_total']:,} -> {t['migrated_total']:,} ({t['difference_pct']:+.2f}%)."})
+                             "detail": f"{t['legacy_total']:,} -> {t['migrated_total']:,} ({pct:+.2f}%)."})
 
     order = {"high": 0, "medium": 1, "info": 2}
     return sorted(findings, key=lambda f: order[f["severity"]])
@@ -304,7 +307,8 @@ def to_markdown(result: ComparisonResult, findings: list[dict], narrative: str |
 
     for _, t in result.measure_totals.iterrows():
         pct = "" if pd.isna(t["difference_pct"]) else f"{t['difference_pct']:+.2f}%"
-        lines.append(f"| {t['measure']} | {num(t['legacy_total'])} | {num(t['migrated_total'])} | {num(t['difference'], '+')} | {pct} |")
+        lines.append(f"| {t['measure']} | {num(t['legacy_total'])} | {num(t['migrated_total'])} "
+                     f"| {num(t['difference'], '+')} | {pct} |")
     lines += ["", "## Findings", ""]
     for f in findings:
         lines.append(f"- **[{f['severity'].upper()}] {f['title']}** - {f['detail']}")

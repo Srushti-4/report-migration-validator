@@ -4,7 +4,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from validator.batch import main as batch_main, run_batch
+from validator.batch import main as batch_main
+from validator.batch import run_batch
 from validator.cli import main as cli_main
 from validator.compare import compare_aggregated, compare_reports, rollup
 from validator.explain import build_findings
@@ -134,4 +135,5 @@ def test_batch_reports_errors_without_stopping(tmp_path):
 def test_issue_counts_with_a_single_key():
     legacy, migrated = make_reports()
     counts = compare_aggregated(legacy, migrated, ["region"]).issue_counts("region")
-    assert counts.loc["West"].sum() == 1 and list(counts.columns) == ["mismatch", "missing_in_migrated", "extra_in_migrated"]
+    assert counts.loc["West"].sum() == 1
+    assert list(counts.columns) == ["mismatch", "missing_in_migrated", "extra_in_migrated"]

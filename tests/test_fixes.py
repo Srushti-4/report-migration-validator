@@ -7,8 +7,8 @@ import pytest
 
 from validator.cli import main
 from validator.compare import compare_reports, key_text, parse_rename
-from validator.explain import build_findings
 from validator.entitlements import check_entitlements, summary_frame
+from validator.explain import build_findings
 from validator.sources import read_databricks_table
 
 

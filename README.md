@@ -1,6 +1,8 @@
 # AI Report Migration Validator
 
 [![tests](https://github.com/Srushti-4/report-migration-validator/actions/workflows/tests.yml/badge.svg)](https://github.com/Srushti-4/report-migration-validator/actions/workflows/tests.yml)
+[![coverage](https://img.shields.io/badge/coverage-%E2%89%A585%25%20enforced-brightgreen)](pyproject.toml)
+[![ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
 **[Try the live demo](https://srushtimohire.com/projects/report-migration-validator/)** - runs in your browser, no install.
 
@@ -75,7 +77,8 @@ pip install -r requirements.txt   # app + CLI
 
 streamlit run app.py             # web app at http://localhost:8501
 python -m validator.cli --sample # command line, sample data
-python -m pytest -q              # tests (needs requirements-dev.txt)
+python -m pytest --cov            # tests + coverage (needs requirements-dev.txt)
+ruff check .                     # lint
 ```
 
 Your own reports:

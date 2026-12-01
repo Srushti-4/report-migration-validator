@@ -73,9 +73,9 @@ def read_databricks_table(
     query = f"SELECT * FROM {table}"
     if limit:
         query += f" LIMIT {int(limit)}"
-    with connect(server_hostname=server_hostname, http_path=http_path, access_token=access_token) as conn:
-        with conn.cursor() as cur:
-            cur.execute(query)
-            cols = [d[0] for d in cur.description]
-            # DECIMAL columns arrive as Python Decimal objects; make them numeric measures.
-            return coerce_decimals(pd.DataFrame(cur.fetchall(), columns=cols))
+    with (connect(server_hostname=server_hostname, http_path=http_path, access_token=access_token) as conn,
+          conn.cursor() as cur):
+        cur.execute(query)
+        cols = [d[0] for d in cur.description]
+        # DECIMAL columns arrive as Python Decimal objects; make them numeric measures.
+        return coerce_decimals(pd.DataFrame(cur.fetchall(), columns=cols))
