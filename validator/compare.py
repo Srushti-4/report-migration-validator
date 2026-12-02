@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from .profile import profile_columns
+from .rules import check_rules
 
 MATCH = "match"
 MISMATCH = "mismatch"
@@ -31,6 +32,7 @@ class ComparisonResult:
     measure_totals: pd.DataFrame
     summary: dict
     profile: pd.DataFrame | None = None  # column profile (blanks, distinct values, ranges) - see profile.py
+    rule_results: pd.DataFrame | None = None  # data-quality rules on the migrated report - see rules.py
 
     @property
     def passed(self) -> bool:
@@ -79,11 +81,38 @@ def key_text(value) -> str:
     return str(value).strip()
 
 
+def key_series(s: pd.Series) -> pd.Series:
+    """key_text for a whole column at once. Common dtypes take a vectorised path; the rest fall back."""
+    if pd.api.types.is_bool_dtype(s):
+        return s.map(key_text).astype(object)
+    if pd.api.types.is_integer_dtype(s):
+        return s.astype("string").fillna("").astype(object)
+    if pd.api.types.is_float_dtype(s):
+        out = pd.Series("", index=s.index, dtype=object)
+        whole = s.notna() & (s.abs() < 1e15) & (s == s.round())
+        out[whole] = s[whole].astype("int64").astype(str).to_numpy(dtype=object)
+        rest = s.notna() & ~whole
+        if rest.any():
+            out[rest] = s[rest].map(key_text).to_numpy(dtype=object)
+        return out
+    if pd.api.types.is_datetime64_any_dtype(s):
+        out = pd.Series("", index=s.index, dtype=object)
+        midnight = s.notna() & (s == s.dt.normalize())
+        out[midnight] = s[midnight].dt.strftime("%Y-%m-%d").to_numpy(dtype=object)
+        rest = s.notna() & ~midnight
+        if rest.any():
+            out[rest] = s[rest].map(key_text).to_numpy(dtype=object)
+        return out
+    if pd.api.types.infer_dtype(s, skipna=True) in ("string", "empty"):
+        return s.astype("string").str.strip().fillna("").astype(object)
+    return s.map(key_text).astype(object)
+
+
 def normalise_keys(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
     # Migrations often change key types (2025 vs 2025.0 vs "2025"), so compare keys as canonical text.
     out = df.copy()
     for k in keys:
-        out[k] = out[k].map(key_text).astype(object)
+        out[k] = key_series(out[k])
     return out
 
 
@@ -151,15 +180,18 @@ def compare_reports(
     abs_tol: float = 0.01,
     rel_tol: float = 0.0,
     rename: dict[str, str] | None = None,
+    rules: list[dict] | None = None,
 ) -> ComparisonResult:
     """Compare two report extracts.
 
     abs_tol / rel_tol: a measure counts as equal when |migrated - legacy| <= max(abs_tol, rel_tol * |legacy|).
     rename: {legacy_name: migrated_name} for columns renamed during the migration.
     A legacy column that is absent from the migrated report fails the comparison.
+    rules: data-quality rules the migrated report must pass (see rules.py); a broken rule fails the run.
     """
     migrated = apply_rename(migrated, rename)
     profile = profile_columns(coerce_decimals(legacy), coerce_decimals(migrated))
+    rule_results = check_rules(coerce_decimals(migrated), rules, coerce_decimals(legacy))
     _check_inputs(legacy, migrated, keys)
     legacy = normalise_keys(coerce_decimals(legacy), keys)
     migrated = normalise_keys(coerce_decimals(migrated), keys)
@@ -184,24 +216,26 @@ def compare_reports(
         migrated, on=keys, how="outer", suffixes=("_legacy", "_migrated"), indicator=True
     )
 
-    both = merged["_merge"] == "both"
-    mismatched_cols: list[list[str]] = [[] for _ in range(len(merged))]
+    both = (merged["_merge"] == "both").to_numpy()
+    labels = np.full(len(merged), "", dtype=object)
+
+    def flag(column: str, ok: pd.Series) -> None:
+        idx = np.flatnonzero(both & ~ok.to_numpy(dtype=bool, na_value=False))
+        if len(idx):
+            cur = labels[idx]
+            labels[idx] = np.where(cur == "", column, cur + ", " + column)
 
     for m in measures:
         l, r = merged[f"{m}_legacy"].astype(float), merged[f"{m}_migrated"].astype(float)
         diff = r - l
         merged[f"{m}_diff"] = diff
         allowed = np.maximum(abs_tol, rel_tol * l.abs())
-        ok = (l.isna() & r.isna()) | (diff.abs() <= allowed)
-        for i in np.flatnonzero((both & ~ok).to_numpy()):
-            mismatched_cols[i].append(m)
+        flag(m, (l.isna() & r.isna()) | (diff.abs() <= allowed))
 
     for a in attributes:
-        ok = _values_equal(merged[f"{a}_legacy"], merged[f"{a}_migrated"])
-        for i in np.flatnonzero((both & ~ok).to_numpy()):
-            mismatched_cols[i].append(a)
+        flag(a, _values_equal(merged[f"{a}_legacy"], merged[f"{a}_migrated"]))
 
-    merged["mismatched_columns"] = [", ".join(c) for c in mismatched_cols]
+    merged["mismatched_columns"] = labels
     merged["status"] = np.select(
         [merged["_merge"] == "left_only", merged["_merge"] == "right_only", merged["mismatched_columns"] != ""],
         [MISSING, EXTRA, MISMATCH],
@@ -235,10 +269,12 @@ def compare_reports(
         "match_rate_pct": round(matched / total_keys * 100, 2) if total_keys else 100.0,
         "columns_missing_in_migrated": dropped,
         "columns_extra_in_migrated": added,
-        "passed": matched == total_keys and not dropped,
+        "rule_violations": int(rule_results["migrated_violations"].sum()) if len(rule_results) else 0,
+        "rules_failed": int((~rule_results["passed"].astype(bool)).sum()) if len(rule_results) else 0,
+        "passed": matched == total_keys and not dropped and bool(rule_results["passed"].all()),
         "tolerance": {"abs_tol": abs_tol, "rel_tol": rel_tol},
     }
-    return ComparisonResult(keys, measures, attributes, merged, measure_totals, summary, profile)
+    return ComparisonResult(keys, measures, attributes, merged, measure_totals, summary, profile, rule_results)
 
 
 # ---------------------------------------------------------------- summary-level comparison
@@ -283,6 +319,7 @@ def compare_aggregated(
     abs_tol: float = 0.01,
     rel_tol: float = 0.0,
     rename: dict[str, str] | None = None,
+    rules: list[dict] | None = None,
 ) -> ComparisonResult:
     """Compare the reports on totals per group instead of row by row.
 
@@ -308,4 +345,11 @@ def compare_aggregated(
     result.summary["level"] = "summary"
     result.summary["group_by"] = keys
     result.profile = profile_columns(coerce_decimals(legacy), coerce_decimals(migrated))
+    # Rules apply to the detailed migrated report, not the rolled-up totals.
+    rr = check_rules(coerce_decimals(migrated), rules, coerce_decimals(legacy))
+    result.rule_results = rr
+    s = result.summary
+    s["rule_violations"] = int(rr["migrated_violations"].sum()) if len(rr) else 0
+    s["rules_failed"] = int((~rr["passed"].astype(bool)).sum()) if len(rr) else 0
+    s["passed"] = s["matched"] == s["compared_keys"] and not s["columns_missing_in_migrated"] and not s["rules_failed"]
     return result

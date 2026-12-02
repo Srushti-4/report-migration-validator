@@ -1,3 +1,33 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "report-migration-validator"
+version = "1.1.0"
+description = "Prove a migrated report (e.g. rebuilt on Databricks) matches the legacy one - and explain every difference."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Srushti Mohire" }]
+keywords = ["data-validation", "report-migration", "databricks", "data-quality", "reconciliation"]
+dependencies = ["pandas>=3.1.1", "streamlit>=1.67.0", "anthropic>=2.14.0", "openpyxl>=3.1.5"]
+
+[project.optional-dependencies]
+databricks = ["databricks-sql-connector>=4.10.0"]
+sql = ["sqlalchemy>=2.0"]
+parquet = ["pyarrow>=15"]
+dev = ["pytest>=9.2.0", "pytest-cov>=7.0.0", "ruff>=0.17.0"]
+
+[project.scripts]
+rmv = "validator.entry:main"
+
+[project.urls]
+Homepage = "https://srushtimohire.com/projects/report-migration-validator/"
+Source = "https://github.com/Srushti-4/report-migration-validator"
+
+[tool.setuptools]
+packages = ["validator"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py311"

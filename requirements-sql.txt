@@ -1,0 +1,3 @@
+-r requirements.txt
+sqlalchemy>=2.0
+# plus your database driver, e.g. pyodbc (SQL Server), oracledb (Oracle), psycopg[binary] (Postgres)

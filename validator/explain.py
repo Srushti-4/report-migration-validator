@@ -163,6 +163,15 @@ def build_findings(result: ComparisonResult) -> list[dict]:
     if added:
         findings.append({"severity": "info", "title": "New columns in migrated report",
                          "detail": f"{', '.join(added)} - not compared."})
+    rr = result.rule_results
+    if rr is not None and len(rr):
+        for _, r in rr[~rr["passed"].astype(bool)].iterrows():
+            was = r["legacy_violations"]
+            legacy_note = ("" if was is None or pd.isna(was)
+                           else " - also broken in legacy" if was else " - new in the migrated report")
+            ex = f" e.g. {r['examples']}" if r["examples"] else ""
+            findings.append({"severity": "high", "title": f"Rule failed: {r['rule']}",
+                             "detail": f"{int(r['migrated_violations'])} row(s){ex}{legacy_note}."})
 
     if s["passed"]:
         findings.insert(0, {"severity": "info", "title": "Reports match",
@@ -309,6 +318,15 @@ def to_markdown(result: ComparisonResult, findings: list[dict], narrative: str |
         pct = "" if pd.isna(t["difference_pct"]) else f"{t['difference_pct']:+.2f}%"
         lines.append(f"| {t['measure']} | {num(t['legacy_total'])} | {num(t['migrated_total'])} "
                      f"| {num(t['difference'], '+')} | {pct} |")
+    rr = result.rule_results
+    if rr is not None and len(rr):
+        lines += ["", "## Data-quality rules", "", "| Rule | Migrated violations | Legacy violations | Examples |",
+                  "|---|---:|---:|---|"]
+        for _, r in rr.iterrows():
+            lv = r["legacy_violations"]
+            was = "" if lv is None or pd.isna(lv) else int(lv)
+            lines.append(f"| {'PASS' if r['passed'] else 'FAIL'} - {r['rule']} | {int(r['migrated_violations'])} "
+                         f"| {was} | {r['examples']} |")
     lines += ["", "## Findings", ""]
     for f in findings:
         lines.append(f"- **[{f['severity'].upper()}] {f['title']}** - {f['detail']}")

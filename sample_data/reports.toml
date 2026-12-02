@@ -9,6 +9,11 @@ name = "Monthly sales - row by row"
 legacy = "legacy_sales_report.csv"
 migrated = "migrated_sales_report.csv"
 keys = ["month", "region", "product"]
+rules = [
+  { column = "revenue", min = 0 },
+  { column = "product", allowed = ["A", "B", "C", "D", "E"] },  # catches the leaked test product 'F'
+  { column = "owner", not_null = true },
+]
 
 [[report]]
 name = "Monthly sales - keys detected"

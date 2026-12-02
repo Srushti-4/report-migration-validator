@@ -11,6 +11,7 @@ import pandas as pd
 from .compare import coerce_decimals
 
 EXCEL_SUFFIXES = (".xlsx", ".xlsm", ".xls")
+PARQUET_SUFFIXES = (".parquet", ".pq")
 
 # catalog.schema.table (or schema.table / table); each part letters, digits, underscores,
 # or a back-quoted name. Anything else is rejected, so a table name can never carry SQL.
@@ -25,7 +26,12 @@ def read_table_file(file: str | Path | IO, name: str | None = None, sheet: str |
         return pd.read_excel(file, sheet_name=sheet)
     if label.endswith(".csv"):
         return pd.read_csv(file)
-    raise ValueError(f"Unsupported file type for '{label}': use .csv, .xlsx, .xlsm or .xls")
+    if label.endswith(PARQUET_SUFFIXES):
+        try:
+            return pd.read_parquet(file)
+        except ImportError as e:
+            raise RuntimeError("Install pyarrow to read Parquet: pip install pyarrow") from e
+    raise ValueError(f"Unsupported file type for '{label}': use .csv, .parquet, .xlsx, .xlsm or .xls")
 
 
 def excel_sheets(file: str | Path | IO) -> list[str]:
@@ -79,3 +85,50 @@ def read_databricks_table(
         cols = [d[0] for d in cur.description]
         # DECIMAL columns arrive as Python Decimal objects; make them numeric measures.
         return coerce_decimals(pd.DataFrame(cur.fetchall(), columns=cols))
+
+
+# ---------------------------------------------------------------- legacy SQL databases
+
+_URL_PASSWORD = re.compile(r"(//[^:/@]+:)[^/]*@")  # password may contain @; it ends at the last @ before the host
+
+
+def mask_url(url: str) -> str:
+    """Hide the password in a connection URL before it is shown anywhere."""
+    return _URL_PASSWORD.sub(r"\1***@", url)
+
+
+def read_sql(url: str, query: str | None = None, table: str | None = None) -> pd.DataFrame:
+    """Read a query result (or a whole table) from a SQL database - e.g. the legacy SQL Server / Oracle report.
+
+    `url` is a SQLAlchemy URL, e.g. mssql+pyodbc://user:${DB_PASSWORD}@host/db?driver=ODBC+Driver+18+for+SQL+Server.
+    ${VAR} references are expanded from the environment, so passwords stay out of config files.
+    sqlite:///path.db works with no extra packages; other databases need SQLAlchemy and their driver.
+    Use a read-only account: the query runs as written.
+    """
+    if bool(query and query.strip()) == bool(table and table.strip()):
+        raise ValueError("Give either a SQL query or a table name.")
+    url = os.path.expandvars(url.strip())
+    sql = f"SELECT * FROM {validate_table_name(table)}" if table and table.strip() else query.strip().rstrip(";")
+    try:
+        if url.startswith("sqlite:///"):
+            import sqlite3
+            from contextlib import closing
+            with closing(sqlite3.connect(url[len("sqlite:///"):])) as conn:
+                df = pd.read_sql_query(sql, conn)
+        else:
+            try:
+                import sqlalchemy
+            except ImportError as e:
+                raise RuntimeError("Install SQLAlchemy and your database driver: "
+                                   "pip install -r requirements-sql.txt") from e
+            engine = sqlalchemy.create_engine(url)
+            try:
+                with engine.connect() as conn:
+                    df = pd.read_sql_query(sqlalchemy.text(sql), conn)
+            finally:
+                engine.dispose()
+    except RuntimeError:
+        raise
+    except Exception as e:  # driver errors vary by database; report them with the password hidden
+        raise ValueError(f"Could not read from {mask_url(url)}: {e}") from e
+    return coerce_decimals(df)

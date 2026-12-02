@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 
 import pandas as pd
 import streamlit as st
@@ -20,8 +21,9 @@ from validator.entitlements import check_entitlements, sample_entitlement_case, 
 from validator.explain import CHECKLIST, ai_explanation, build_findings, issues_with_suggestions, to_markdown
 from validator.html_report import to_html
 from validator.keys import suggest_keys
+from validator.rules import validate_rules
 from validator.sample_data import KEYS, make_reports
-from validator.sources import databricks_settings, excel_sheets, read_databricks_table, read_table_file
+from validator.sources import databricks_settings, excel_sheets, read_databricks_table, read_sql, read_table_file
 
 st.set_page_config(page_title="Report Migration Validator", page_icon="✅", layout="wide")
 
@@ -31,7 +33,7 @@ STATUS_COLORS = ["#257de0", "#f47230", "#00b894"]
 
 
 def load_file(label: str, key: str) -> pd.DataFrame | None:
-    f = st.file_uploader(label, type=["csv", "xlsx", "xlsm", "xls"], key=key)
+    f = st.file_uploader(label, type=["csv", "parquet", "xlsx", "xlsm", "xls"], key=key)
     if not f:
         return None
     sheet = 0
@@ -48,9 +50,40 @@ def load_databricks(table: str, host: str, path: str, token: str, limit: int) ->
     return read_databricks_table(table, host, path, token, limit=limit or None)
 
 
+@st.cache_data(ttl=600, show_spinner="Running the query...")
+def load_sql(url: str, query: str) -> pd.DataFrame:
+    return read_sql(url, query=query)
+
+
+RULE_CHECKS = {"not blank": "not_null", "unique": "unique", "min": "min", "max": "max",
+               "allowed values (comma-separated)": "allowed", "regex": "pattern"}
+
+
+def rules_from_editor(df: pd.DataFrame) -> list[dict]:
+    """Turn the sidebar rules table into rule dicts (blank rows are skipped)."""
+    rules = []
+    for r in df.dropna(subset=["column", "check"]).itertuples(index=False):
+        check, value = RULE_CHECKS[r.check], ("" if pd.isna(r.value) else str(r.value).strip())
+        if check in ("not_null", "unique"):
+            rules.append({"column": r.column, check: True})
+        elif not value:
+            raise ValueError(f"Rule '{r.column} {r.check}' needs a value.")
+        elif check in ("min", "max"):
+            try:
+                rules.append({"column": r.column, check: float(value)})
+            except ValueError as e:
+                raise ValueError(f"Rule '{r.column} {r.check}': '{value}' is not a number.") from e
+        elif check == "allowed":
+            rules.append({"column": r.column, "allowed": [v.strip() for v in value.split(",") if v.strip()]})
+        else:
+            rules.append({"column": r.column, "pattern": value})
+    return validate_rules(rules)
+
+
 def pick_source(prefix: str):
     """Sidebar data-source picker. Returns (legacy, migrated, default_keys), or None until both reports are loaded."""
-    source = st.radio("Data", ["Sample sales report", "Upload files (CSV/Excel)", "Databricks tables"],
+    source = st.radio("Data", ["Sample sales report", "Upload files (CSV/Excel)", "SQL database",
+                               "Databricks tables"],
                       key=f"{prefix}_src", label_visibility="collapsed")
     if source == "Sample sales report":
         legacy, migrated = make_reports()
@@ -60,6 +93,26 @@ def pick_source(prefix: str):
     if source == "Upload files (CSV/Excel)":
         legacy = load_file("Legacy report", f"{prefix}_l")
         migrated = load_file("Migrated report", f"{prefix}_m")
+    elif source == "SQL database":
+        st.caption("SQLAlchemy URL, e.g. mssql+pyodbc://reader:PASSWORD@host/db?driver=ODBC+Driver+18+for+SQL+Server "
+                   "or sqlite:///reports.db. Use a read-only account. ${VAR} is read from the environment.")
+        lurl = st.text_input("Legacy connection URL", os.environ.get("LEGACY_DB_URL", ""), type="password",
+                             key=f"{prefix}_lurl")
+        lq = st.text_area("Legacy query", placeholder="SELECT month, region, product, revenue FROM dbo.sales",
+                          key=f"{prefix}_lq")
+        murl = st.text_input("Migrated connection URL (blank = same)", os.environ.get("MIGRATED_DB_URL", ""),
+                             type="password", key=f"{prefix}_murl")
+        mq = st.text_area("Migrated query", placeholder="SELECT * FROM catalog.schema.sales", key=f"{prefix}_mq")
+        if not (st.button("Run queries", type="primary") or st.session_state.get("sql_loaded")):
+            return None
+        try:
+            legacy = load_sql(lurl, lq)
+            migrated = load_sql(murl or lurl, mq)
+            st.session_state["sql_loaded"] = True
+        except (ValueError, RuntimeError) as e:
+            st.session_state["sql_loaded"] = False
+            st.error(str(e))
+            return None
     else:
         env = databricks_settings()
         host = st.text_input("Server hostname", env["server_hostname"], placeholder="adb-123.4.azuredatabricks.net")
@@ -136,16 +189,35 @@ def comparison_tab():
                                   step=0.1, format="%.2f",
                                   help="A value matches when it is within the absolute OR the % tolerance, "
                                        "whichever is larger. E.g. 0.1 = within 0.1%.")
+        with st.expander("Data-quality rules (optional)"):
+            st.caption("Checks the migrated report must pass on its own - e.g. revenue min 0, region not blank. "
+                       "A broken rule fails the run.")
+            edited = st.data_editor(
+                pd.DataFrame({"column": pd.Series(dtype="str"), "check": pd.Series(dtype="str"),
+                              "value": pd.Series(dtype="str")}),
+                num_rows="dynamic", hide_index=True, key="cmp_rules", width="stretch",
+                column_config={
+                    "column": st.column_config.SelectboxColumn("Column", options=list(migrated.columns)),
+                    "check": st.column_config.SelectboxColumn("Check", options=list(RULE_CHECKS)),
+                    "value": st.column_config.TextColumn("Value", help="Number for min/max, A,B,C for allowed "
+                                                                       "values, a pattern for regex"),
+                })
+        try:
+            rules = rules_from_editor(edited)
+        except ValueError as e:
+            st.error(str(e))
+            rules = []
 
     if not keys and not date_col:
         st.warning("Choose at least one key (or group-by) column in the sidebar.")
     else:
         try:
             if level == "Row by row":
-                result = compare_reports(legacy, migrated, keys, measures, abs_tol=tol, rel_tol=rel_pct / 100)
+                result = compare_reports(legacy, migrated, keys, measures, abs_tol=tol, rel_tol=rel_pct / 100,
+                                         rules=rules)
             else:
                 result = compare_aggregated(legacy, migrated, keys, measures, date_col, grain,
-                                            abs_tol=tol, rel_tol=rel_pct / 100)
+                                            abs_tol=tol, rel_tol=rel_pct / 100, rules=rules)
                 keys = result.keys
         except ValueError as e:
             st.error(str(e))
@@ -163,6 +235,8 @@ def comparison_tab():
                 if s["columns_missing_in_migrated"]:
                     parts.append(f"{len(s['columns_missing_in_migrated'])} column(s) missing in migrated: "
                                  + ", ".join(s["columns_missing_in_migrated"]))
+                if s.get("rules_failed"):
+                    parts.append(f"{s['rules_failed']} data-quality rule(s) broken")
                 st.error("FAIL - " + "; ".join(parts) + ".")
 
             c = st.columns(5)
@@ -208,6 +282,12 @@ def comparison_tab():
                 st.info(f"{err} The rule-based findings above still apply.")
             elif text:
                 st.markdown(text)
+
+            rr = result.rule_results
+            if rr is not None and len(rr):
+                st.subheader("Data-quality rules")
+                st.dataframe(rr.assign(passed=rr["passed"].map(lambda v: "PASS" if v else "FAIL")),
+                             hide_index=True, width="stretch")
 
             prof = result.profile
             if prof is not None and not prof.empty:
@@ -263,7 +343,8 @@ with tab_ent:
         full = load_file("Full report (as an admin sees it)", "ent_full")
         rules = load_file("Access rules", "ent_rules")
         role_files = st.file_uploader("Report as each role sees it (one file per role)",
-                                      type=["csv", "xlsx"], accept_multiple_files=True, key="ent_roles")
+                                      type=["csv", "parquet", "xlsx"], accept_multiple_files=True,
+                                      key="ent_roles")
         if full is None or rules is None or not role_files:
             st.stop()
         outputs = {f.name.rsplit(".", 1)[0]: read_table_file(f, name=f.name) for f in role_files}

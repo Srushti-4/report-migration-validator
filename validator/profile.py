@@ -70,7 +70,8 @@ def profile_columns(legacy: pd.DataFrame, migrated: pd.DataFrame) -> pd.DataFram
         if lk == mk and lk in ("number", "date"):
             flags += _range_flags(l, m)
         if lk == mk == "text" and ld <= 1000 and md <= 1000:
-            lset, mset = set(l.dropna().astype(str)), set(m.dropna().astype(str))
+            lset = {str(v) for v in l.dropna().unique()}
+            mset = {str(v) for v in m.dropna().unique()}
             new, gone = sorted(mset - lset), sorted(lset - mset)
             if new:
                 flags.append(f"{len(new)} new value(s) e.g. " + ", ".join(repr(v) for v in new[:MAX_VALUE_SAMPLES]))

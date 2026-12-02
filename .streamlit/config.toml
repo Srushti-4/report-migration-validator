@@ -1,0 +1,9 @@
+# Used locally and on Streamlit Community Cloud.
+[server]
+maxUploadSize = 500          # MB - large report extracts
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#3b6bcc"

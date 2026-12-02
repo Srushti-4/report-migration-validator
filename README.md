@@ -4,7 +4,8 @@
 [![coverage](https://img.shields.io/badge/coverage-%E2%89%A585%25%20enforced-brightgreen)](pyproject.toml)
 [![ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-**[Try the live demo](https://srushtimohire.com/projects/report-migration-validator/)** - runs in your browser, no install.
+**[Try the live demo](https://srushtimohire.com/projects/report-migration-validator/)** - runs in your browser, no install ·
+**[See a sample report](https://srushtimohire.com/projects/report-migration-validator/sample-report/index.html)** - the batch summary and HTML reports for the sample data.
 
 Validate that a report rebuilt on a new platform (for example, migrated to **Databricks**) still produces the same numbers as the legacy report — and get a plain-English explanation of anything that changed.
 
@@ -31,6 +32,10 @@ Built from real report-migration testing work: instead of eyeballing two spreads
 | Column profiling | Compares blanks, distinct values and min/max per column: catches blank columns, new values like `'TEST'`, shifted date ranges and type changes |
 | Totals per group | Compares sums per group (e.g. region x month) when the reports are built at different levels of detail, such as daily vs monthly |
 | HTML report | A self-contained, shareable report - findings, profile, checklist and rows to review with suggestions |
+| Data-quality rules | Checks the migrated report must pass on its own - `revenue >= 0`, `region` never blank, `product` in a known list, unique ids, regex patterns |
+| Legacy databases | Read the legacy (or migrated) report straight from SQL Server, Oracle, Postgres, SQLite... with a SQL query |
+| Run history | Every batch run is recorded; the summary page shows the trend - *14 of 20 reports passing, up from 9 last run* |
+| Large files | Vectorised engine and Parquet support - 1 million rows compared in about 4 seconds on a laptop |
 
 **Entitlement testing** (row-level access): run the report as each role and confirm every role sees exactly its allowed rows.
 
@@ -56,17 +61,30 @@ migrated report┘    + tolerance checks     └─> Claude review: verdict, lik
 
 - `validator/compare.py` — comparison engine (pandas)
 - `validator/explain.py` — rule-based findings, Markdown report, optional Claude review (`claude-opus-5-5`)
-- `validator/sources.py` — load CSV, Excel (any sheet) or a Databricks table via a SQL warehouse
+- `validator/sources.py` — load CSV, Parquet, Excel (any sheet), a SQL database query, or a Databricks table
 - `validator/entitlements.py` — row-level access tests per role
 - `app.py` — Streamlit web app: comparison + entitlement tabs, issue charts, downloads
 - `validator/cli.py` — command line, exits 1 on FAIL so it can gate a CI/CD job
 - `validator/batch.py` — validate many report pairs from a TOML config; writes `index.html` + one report per pair
 - `validator/keys.py` — key detection · `validator/profile.py` — column profiling
 - `validator/html_report.py` — self-contained HTML report
+- `validator/rules.py` — data-quality rules · `validator/entry.py` — the `rmv` command
 - `databricks/validate_report_migration.py` — PySpark notebook for full-size tables, writes a Delta results table
 - `tests/` — pytest suite, run on every push by GitHub Actions (`.github/workflows/tests.yml`)
 
-## Run it
+## Install
+
+```bash
+pip install "git+https://github.com/Srushti-4/report-migration-validator.git"
+# extras: [sql] legacy databases · [parquet] Parquet files · [databricks] Databricks tables
+pip install "report-migration-validator[sql,parquet] @ git+https://github.com/Srushti-4/report-migration-validator.git"
+
+rmv --legacy legacy.csv --migrated migrated.csv --html report.html    # compare two reports
+rmv batch reports.toml --out-dir results --history history.csv         # validate a whole migration
+rmv --version
+```
+
+## Run it from a clone
 
 ```bash
 python -m venv .venv
@@ -76,7 +94,7 @@ pip install -r requirements.txt   # app + CLI
 #           pip install -r requirements-dev.txt         (run the tests)
 
 streamlit run app.py             # web app at http://localhost:8501
-python -m validator.cli --sample # command line, sample data
+python -m validator --sample     # command line, sample data (same as: rmv --sample)
 python -m pytest --cov            # tests + coverage (needs requirements-dev.txt)
 ruff check .                     # lint
 ```
@@ -134,6 +152,70 @@ python -m validator.batch sample_data/reports.toml --out-dir results
 ```
 
 It prints a pass/fail table, writes `results/index.html` (a summary page linking one HTML report per pair) and `summary.csv`, and exits 1 if any report fails - one bad file is reported as ERROR without stopping the run.
+
+### Data-quality rules
+
+Row matching proves the new report equals the old one - including the old report's own mistakes.
+Rules check the migrated report on its own; a broken rule fails the run, and the report shows whether
+the problem is new or was already in the legacy report.
+
+```toml
+# rules.toml  (or inline in a batch config:  rules = [ { column = "revenue", min = 0 } ])
+[[rule]]
+column = "revenue"
+min = 0
+
+[[rule]]
+column = "product"
+allowed = ["A", "B", "C", "D", "E"]
+
+[[rule]]
+column = "order_id"
+unique = true
+```
+
+Checks: `not_null`, `unique`, `min`, `max`, `allowed`, `pattern` (regex). Use `--rules rules.toml` on the
+command line, or the *Data-quality rules* table in the app's sidebar.
+
+### Read the legacy report from a database
+
+```bash
+pip install -r requirements-sql.txt        # SQLAlchemy + your driver (pyodbc, oracledb, psycopg...)
+set LEGACY_DB_PASSWORD=...
+rmv --legacy-db "mssql+pyodbc://reader:${LEGACY_DB_PASSWORD}@sqlhost/sales?driver=ODBC+Driver+18+for+SQL+Server" \
+    --legacy-query "SELECT month, region, product, revenue FROM dbo.monthly_sales" \
+    --migrated migrated.csv
+```
+
+`${VAR}` is read from the environment, so passwords stay out of commands and config files, and passwords
+are masked in error messages. `sqlite:///file.db` works without extra packages. Use a read-only account -
+the query runs as written. Batch configs take `legacy_db` / `legacy_query` (and `migrated_db` / `migrated_query`);
+the app has a *SQL database* source.
+
+### Run history
+
+```bash
+rmv batch reports.toml --out-dir results --history history.csv
+```
+
+Each run is appended to `history.csv`; `results/index.html` then shows a *Migration progress* chart for the
+last 12 runs and, for every report, whether it changed since the last run.
+
+### Large files
+
+The comparison engine is vectorised (key normalisation, mismatch labelling and profiling work on whole
+columns): 1,000,000 rows compare in about 3.7 s, down from 9.6 s, on a laptop. For bigger extracts, save
+them as Parquet (`pip install pyarrow`) - it loads much faster than CSV and keeps column types - or run the
+Databricks notebook, which compares full-size tables in Spark.
+
+### Deploy the app (Streamlit Community Cloud)
+
+1. Go to [share.streamlit.io](https://share.streamlit.io), sign in with GitHub, click **Create app**.
+2. Pick this repository, branch `main`, main file `app.py`, Python 3.12 - then **Deploy**.
+3. Optional: under **Settings → Secrets** add `ANTHROPIC_API_KEY = "sk-ant-..."` for the Claude review
+   (top-level secrets are exposed as environment variables, which the app reads).
+
+`.streamlit/config.toml` raises the upload limit to 500 MB; `requirements.txt` holds only what the app needs.
 
 ### Read straight from Databricks
 

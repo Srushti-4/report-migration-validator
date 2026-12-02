@@ -16,7 +16,9 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -r requirements-dev.txt
+      - run: pip install -r requirements-dev.txt -e .
+      - name: rmv command works
+        run: rmv --version
       - name: Lint (ruff)
         run: ruff check --output-format github .
       - name: Tests with coverage (fails under 85%)

@@ -66,7 +66,8 @@ def to_html(result: ComparisonResult, findings: list[dict], narrative: str | Non
     metrics = [("Match rate", f"{s['match_rate_pct']}%"), ("Matched", s["matched"]),
                ("Mismatched", s["mismatched"]), ("Missing in migrated", s["missing_in_migrated"]),
                ("Extra in migrated", s["extra_in_migrated"]),
-               ("Columns missing", len(s.get("columns_missing_in_migrated", [])))]
+               ("Columns missing", len(s.get("columns_missing_in_migrated", []))),
+               ("Rules failed", s.get("rules_failed", 0))]
     parts.append('<div class="metrics">' + "".join(
         f'<div class="metric"><span>{escape(k)}</span><strong>{escape(str(v))}</strong></div>' for k, v in metrics)
         + "</div>")
@@ -81,6 +82,12 @@ def to_html(result: ComparisonResult, findings: list[dict], narrative: str | Non
     parts.append("<h2>Findings</h2><ul class='findings'>" + "".join(
         f'<li><span class="sev {f["severity"]}">{escape(f["severity"])}</span><strong>{escape(f["title"])}</strong>'
         f' - {escape(f["detail"])}</li>' for f in findings) + "</ul>")
+
+    rr = result.rule_results
+    if rr is not None and len(rr):
+        shown = rr.assign(passed=rr["passed"].map(lambda v: "PASS" if v else "FAIL"))
+        parts.append("<h2>Data-quality rules</h2><p class='muted'>Checks the migrated report must pass on its "
+                     "own; the legacy count shows whether a problem is new.</p>" + _table(shown))
 
     if not result.measure_totals.empty:
         parts.append("<h2>Totals</h2>" + _table(result.measure_totals))

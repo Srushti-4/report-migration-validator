@@ -6,3 +6,15 @@ __pycache__/
 
 # personal notes
 summary of the AI Report Migration.txt
+
+# Streamlit secrets (API keys, tokens)
+.streamlit/secrets.toml
+
+# packaging
+*.egg-info/
+build/
+dist/
+
+# test coverage data
+.coverage
+coverage.md
