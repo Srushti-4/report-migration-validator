@@ -11,6 +11,10 @@ Validate that a report rebuilt on a new platform (for example, migrated to **Dat
 
 Built from real report-migration testing work: instead of eyeballing two spreadsheets, the validator checks **every key**, groups the differences into findings, and uses **Claude** to suggest likely root causes and the next checks to run.
 
+[![HTML report for the sample data: FAIL verdict, match rate, a broken data-quality rule, and findings with likely causes](docs/html-report.png)](https://srushtimohire.com/projects/report-migration-validator/sample-report/monthly-sales-row-by-row/)
+
+*The HTML report for the sample data - it finds all four planted defects plus a leaked test product. Click for the full report.*
+
 ## What it finds
 
 | Check | Example finding |
@@ -153,6 +157,8 @@ python -m validator.batch sample_data/reports.toml --out-dir results
 
 It prints a pass/fail table, writes `results/index.html` (a summary page linking one HTML report per pair) and `summary.csv`, and exits 1 if any report fails - one bad file is reported as ERROR without stopping the run.
 
+![Batch summary: four reports, one PASS and three FAIL, with match rates and keys](docs/batch-summary.png)
+
 ### Data-quality rules
 
 Row matching proves the new report equals the old one - including the old report's own mistakes.
@@ -247,6 +253,10 @@ Import `databricks/validate_report_migration.py` as a notebook (works on Databri
 ## Sample data
 
 `validator/sample_data.py` builds a "Monthly Sales by Region & Product" report (120 rows) and a migrated copy with four planted defects. The validator finds all four — see [`sample_data/validation_report.md`](sample_data/validation_report.md).
+
+## Changes
+
+See [CHANGELOG.md](CHANGELOG.md) and the [releases](https://github.com/Srushti-4/report-migration-validator/releases).
 
 ## Tech
 
