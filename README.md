@@ -5,7 +5,7 @@
 [![ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
 **[Try the live demo](https://srushtimohire.com/projects/report-migration-validator/)** - runs in your browser, no install ·
-**[See a sample report](https://srushtimohire.com/projects/report-migration-validator/sample-report/index.html)** - the batch summary and HTML reports for the sample data.
+**[See a sample report](https://srushtimohire.com/projects/report-migration-validator/sample-report/)** - the batch summary and HTML reports for the sample data.
 
 Validate that a report rebuilt on a new platform (for example, migrated to **Databricks**) still produces the same numbers as the legacy report — and get a plain-English explanation of anything that changed.
 
