@@ -17,6 +17,8 @@ dbutils.widgets.text("tolerance", "0.01")
 dbutils.widgets.text("rel_tolerance_pct", "0")
 dbutils.widgets.text("renames", "")  # legacy=migrated, e.g. revenue=net_revenue
 dbutils.widgets.text("results_table", "main.default.report_validation_results")
+dbutils.widgets.text("runs_table", "main.default.report_validation_runs")  # one row per run: the pass-rate history
+dbutils.widgets.text("fail_job", "false")  # "true" in a Databricks Job: a FAIL verdict fails the job (CI/CD gate)
 
 legacy_table = dbutils.widgets.get("legacy_table")
 migrated_table = dbutils.widgets.get("migrated_table")
@@ -39,6 +41,8 @@ def parse_rename(text):
 
 renames = parse_rename(dbutils.widgets.get("renames"))
 results_table = dbutils.widgets.get("results_table")
+runs_table = dbutils.widgets.get("runs_table").strip()
+fail_job = dbutils.widgets.get("fail_job").strip().lower() == "true"
 
 # COMMAND ----------
 
@@ -184,14 +188,26 @@ results.write.mode("overwrite").option("overwriteSchema", True).saveAsTable(resu
 summary = spark.table(results_table).groupBy("status").count().orderBy("status")
 display(summary)
 
-total = spark.table(results_table).count()
-matched = spark.table(results_table).filter("status = 'match'").count()
+counts = {r["status"]: r["count"] for r in summary.collect()}
+total = sum(counts.values())
+matched = counts.get("match", 0)
 passed = matched == total and not columns_missing
 print(f"Match rate: {matched / total * 100:.2f}% ({matched} of {total} keys)")
 if columns_missing:
     print(f"Columns missing in migrated: {', '.join(columns_missing)} - dropped, or renamed (set the 'renames' widget)")
 if columns_extra:
     print(f"New columns in migrated (not compared): {', '.join(columns_extra)}")
+
+# Run history: one row per run, so a dashboard can chart the pass rate across the migration.
+if runs_table:
+    spark.createDataFrame([(
+        legacy_table, migrated_table, total, matched, counts.get("mismatch", 0),
+        counts.get("missing_in_migrated", 0), counts.get("extra_in_migrated", 0),
+        round(matched / total * 100, 2) if total else 0.0, ", ".join(columns_missing), "PASS" if passed else "FAIL",
+    )], schema=("legacy_table string, migrated_table string, total_keys long, matched long, mismatched long, "
+                "missing_in_migrated long, extra_in_migrated long, match_rate_pct double, "
+                "columns_missing string, verdict string")
+    ).withColumn("validated_at", F.current_timestamp()).write.mode("append").saveAsTable(runs_table)
 print("PASS" if passed else "FAIL")
 
 # COMMAND ----------
@@ -242,3 +258,15 @@ totals = [
     F.sum(f"{c}_legacy").alias(f"{c}_legacy_total") for c in measures
 ] + [F.sum(f"{c}_migrated").alias(f"{c}_migrated_total") for c in measures]
 display(spark.table(results_table).agg(*totals))
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ### Gate
+# MAGIC With `fail_job = true` (as the bundle's job sets it), a FAIL verdict fails the job run,
+# MAGIC so a deployment pipeline stops before the migrated report reaches production.
+
+# COMMAND ----------
+
+if fail_job and not passed:
+    raise Exception(f"Report validation FAILED: {migrated_table} does not match {legacy_table} - see {results_table}")

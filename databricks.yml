@@ -1,0 +1,85 @@
+# Databricks Asset Bundle: deploys the validation notebooks as a scheduled Databricks Job.
+#
+#   databricks bundle validate
+#   databricks bundle deploy            # dev target: jobs are prefixed with your name, schedule paused
+#   databricks bundle run report_validation
+#   databricks bundle deploy -t prod
+#
+# No cluster is defined, so tasks run on serverless compute (works on Databricks Free Edition).
+
+bundle:
+  name: report-migration-validator
+
+variables:
+  catalog:
+    description: Unity Catalog catalog holding the report tables
+    default: main
+  schema:
+    description: Schema holding the report tables and the validation results
+    default: default
+  keys:
+    description: Comma-separated key columns of the report
+    default: month,region,product
+
+resources:
+  jobs:
+    report_validation:
+      name: report-migration-validation
+      description: >
+        Compares the migrated report with the legacy one and checks Unity Catalog entitlements.
+        Any FAIL fails the job run, so a deployment pipeline stops before production.
+      max_concurrent_runs: 1
+      schedule:
+        quartz_cron_expression: "0 0 6 * * ?"   # 06:00 daily
+        timezone_id: Asia/Kolkata
+        pause_status: PAUSED
+      tasks:
+        - task_key: compare_reports
+          notebook_task:
+            notebook_path: ./databricks/validate_report_migration.py
+            base_parameters:
+              legacy_table: ${var.catalog}.${var.schema}.legacy_sales_report
+              migrated_table: ${var.catalog}.${var.schema}.migrated_sales_report
+              keys: ${var.keys}
+              results_table: ${var.catalog}.${var.schema}.report_validation_results
+              runs_table: ${var.catalog}.${var.schema}.report_validation_runs
+              fail_job: "true"
+
+        - task_key: check_entitlements
+          notebook_task:
+            notebook_path: ./databricks/check_uc_entitlements.py
+            base_parameters:
+              full_table: ${var.catalog}.${var.schema}.migrated_sales_report
+              report_table: ${var.catalog}.${var.schema}.migrated_sales_report_secure
+              rules_table: ${var.catalog}.${var.schema}.entitlement_rules
+              captures_table: ${var.catalog}.${var.schema}.entitlement_captures
+              keys: ${var.keys}
+              results_table: ${var.catalog}.${var.schema}.entitlement_results
+              fail_job: "true"
+
+    # One capture job per role, each run as an identity that belongs to that group only, because
+    # Unity Catalog applies the row filter for whoever runs the query. Copy this job for every role
+    # and set its service principal; run the capture jobs before report_validation.
+    #
+    # capture_north_manager:
+    #   name: entitlement-capture-north_manager
+    #   run_as:
+    #     service_principal_name: <application-id of a service principal in north_manager>
+    #   tasks:
+    #     - task_key: capture
+    #       notebook_task:
+    #         notebook_path: ./databricks/capture_role_view.py
+    #         base_parameters:
+    #           report_table: ${var.catalog}.${var.schema}.migrated_sales_report_secure
+    #           role: north_manager
+    #           keys: ${var.keys}
+    #           captures_table: ${var.catalog}.${var.schema}.entitlement_captures
+
+targets:
+  dev:
+    mode: development
+    default: true
+
+  prod:
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}

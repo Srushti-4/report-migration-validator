@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from .compare import EXTRA, MISMATCH, MISSING, ComparisonResult
+from .drift import precision_findings, time_shift_findings
 
 CONCENTRATION = 0.6  # a key value holding >= 60% of a problem's rows is called out
 MODEL = "claude-opus-5-5"
@@ -176,6 +177,7 @@ def build_findings(result: ComparisonResult) -> list[dict]:
     if s["passed"]:
         findings.insert(0, {"severity": "info", "title": "Reports match",
                             "detail": f"All {s['compared_keys']} keys match within tolerance."})
+        findings += precision_findings(result)
         return findings
 
     if s["legacy_rows"] != s["migrated_rows"]:
@@ -192,6 +194,9 @@ def build_findings(result: ComparisonResult) -> list[dict]:
                 detail += (" Concentrated in " + "; ".join(where)
                            + " - check filters, joins or date cut-offs for this slice.")
             findings.append({"severity": sev, "title": title, "detail": detail})
+
+    findings += time_shift_findings(result)
+    findings += precision_findings(result)
 
     mism = rows[rows["status"] == MISMATCH]
     for col in result.measures + result.attributes:

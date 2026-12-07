@@ -24,6 +24,9 @@ Built from real report-migration testing work: instead of eyeballing two spreads
 | Measure drift | *revenue is consistently 18.0% higher (x1.18) in region = East — looks like tax/FX logic* |
 | Rounding / offsets | *all differences below 1 — rounding or precision change* |
 | Text drift | *owner differs only in case/whitespace — formatting, not data* |
+| Time-zone shift | *'order_time' shifted by +5h30m - 40 missing rows reappear as extra rows: UTC vs local time* |
+| Precision loss | *'price' lost precision: 4 -> 2 decimal places - check DECIMAL(p,s), CAST or ROUND* · *decimals dropped - cast to INT* |
+| Overflow | *'amount' hits the INT limit (2,147,483,647) - use BIGINT or DECIMAL* |
 | Totals | *Total cost changed -5.42%* |
 | Dropped columns | *discount is missing in the migrated report* - fails the run unless mapped with a rename |
 
@@ -73,7 +76,10 @@ migrated report┘    + tolerance checks     └─> Claude review: verdict, lik
 - `validator/keys.py` — key detection · `validator/profile.py` — column profiling
 - `validator/html_report.py` — self-contained HTML report
 - `validator/rules.py` — data-quality rules · `validator/entry.py` — the `rmv` command
-- `databricks/validate_report_migration.py` — PySpark notebook for full-size tables, writes a Delta results table
+- `validator/drift.py` — time-zone shift, precision loss and overflow detection
+- `databricks/validate_report_migration.py` — PySpark notebook for full-size tables, writes a Delta results table and a run-history table
+- `databricks/capture_role_view.py` + `check_uc_entitlements.py` — test real Unity Catalog row filters, role by role
+- `databricks.yml` — Databricks Asset Bundle: deploys the notebooks as a scheduled Job (`databricks bundle deploy`)
 - `tests/` — pytest suite, run on every push by GitHub Actions (`.github/workflows/tests.yml`)
 
 ## Install
@@ -248,7 +254,25 @@ Only the summary, findings and up to 15 sample mismatch rows are sent to the API
 
 ### On Databricks
 
-Import `databricks/validate_report_migration.py` as a notebook (works on Databricks Free Edition), set the widgets to your legacy and migrated tables, and *Run all*. It has the same checks as the app: absolute and % tolerance (`rel_tolerance_pct`), column renames (`renames`, e.g. `revenue=net_revenue`), a FAIL on dropped columns, and a `suggestion` for every problem row. Results land in a Delta table you can query or chart in Databricks SQL.
+Import `databricks/validate_report_migration.py` as a notebook (works on Databricks Free Edition), set the widgets to your legacy and migrated tables, and *Run all*. It has the same checks as the app: absolute and % tolerance (`rel_tolerance_pct`), column renames (`renames`, e.g. `revenue=net_revenue`), a FAIL on dropped columns, and a `suggestion` for every problem row. Results land in a Delta table you can query or chart in Databricks SQL, and every run appends a row to a run-history table (`runs_table`) for a pass-rate dashboard ([`databricks/dashboard_queries.sql`](databricks/dashboard_queries.sql)). With `fail_job = true` a FAIL verdict fails the run.
+
+### Unity Catalog entitlements
+
+Unity Catalog applies a table's **row filter** for whoever runs the query, so an entitlement can only really be tested by querying *as that role*:
+
+1. **Capture** - run `databricks/capture_role_view.py` once per role, as an identity (ideally a service principal) in that group only. It confirms the group membership with `is_account_group_member` and records the keys of every row the role can see.
+2. **Check** - `databricks/check_uc_entitlements.py` compares each role's latest capture with the rules table (`role, column, allowed_value`, `*` = all - the same format as the app) and reports **leaked**, **missing** and **duplicate** rows per role. A role in the rules that was never captured fails, so a forgotten role can't look like a pass.
+
+### Deploy as a Databricks Job (Asset Bundle)
+
+```bash
+databricks bundle validate
+databricks bundle deploy                  # dev: job prefixed with your name, schedule paused
+databricks bundle run report_validation   # compare reports + check entitlements; any FAIL fails the run
+databricks bundle deploy -t prod
+```
+
+[`databricks.yml`](databricks.yml) defines the job on serverless compute (Free Edition works), with the catalog, schema and keys as variables, and a template for the per-role capture jobs (`run_as` a service principal). The manual [`databricks deploy`](.github/workflows/databricks-deploy.yml) workflow deploys and runs it from GitHub Actions using `DATABRICKS_HOST` / `DATABRICKS_TOKEN` secrets.
 
 ## Sample data
 
@@ -260,4 +284,4 @@ See [CHANGELOG.md](CHANGELOG.md) and the [releases](https://github.com/Srushti-4
 
 ## Tech
 
-Python · pandas · PySpark · Databricks SQL · Delta Lake · Streamlit · Claude API · pytest · GitHub Actions
+Python · pandas · PySpark · Databricks SQL · Delta Lake · Unity Catalog · Databricks Asset Bundles · Streamlit · Claude API · pytest · GitHub Actions

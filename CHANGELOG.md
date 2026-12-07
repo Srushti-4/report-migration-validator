@@ -2,6 +2,22 @@
 
 All notable changes to the AI Report Migration Validator.
 
+## [1.2.0] - 2026-12-07
+
+### Added
+- **Unity Catalog entitlement testing** - `capture_role_view` runs as each role (a service principal per
+  group, membership checked with `is_account_group_member`) and records what the row filter lets it see;
+  `check_uc_entitlements` compares every role's latest capture with the access rules and reports leaked,
+  missing and duplicate rows. A role that was never captured fails.
+- **Databricks Asset Bundle** (`databricks.yml`) - deploys the notebooks as a scheduled Databricks Job on
+  serverless compute; a manual GitHub Actions workflow deploys and runs it.
+- **Run history and job gate** in the Spark notebook - every run appends to a run-history table (pass-rate
+  dashboard queries in `databricks/dashboard_queries.sql`); `fail_job = true` fails the run on FAIL.
+- **Time-zone shift detection** - missing rows that reappear as extra rows with a date/time key shifted by a
+  time-zone offset or one day are reported as one shift, not as unrelated missing and extra rows.
+- **Precision loss and overflow detection** - a measure that loses decimal places (DECIMAL scale, ROUND, a
+  cast to INT truncating) or hits the INT/SMALLINT limit is called out, even when still within tolerance.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

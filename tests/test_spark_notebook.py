@@ -62,7 +62,8 @@ def _run_notebook(spark, legacy_table, migrated_table, results_table, **widgets)
         "spark": spark,
         "display": displayed.append,
         "dbutils": _DbUtils({"legacy_table": legacy_table, "migrated_table": migrated_table,
-                             "results_table": results_table, "keys": ",".join(KEYS), **widgets}),
+                             "results_table": results_table, "runs_table": f"{results_table}_runs",
+                             "keys": ",".join(KEYS), **widgets}),
     }
     exec(compile(NOTEBOOK.read_text(encoding="utf-8"), str(NOTEBOOK), "exec"), ns)
     return ns
@@ -110,4 +111,19 @@ def test_notebook_renames_and_dropped_columns(spark, capsys):
     ns = _run_notebook(spark, "legacy_for_rename", "renamed_report", "validation_results_rn",
                        renames="revenue=net_revenue")
     assert ns["columns_missing"] == [] and "revenue" in ns["measures"] and ns["passed"] is True
+    capsys.readouterr()
+
+
+def test_notebook_records_run_history_and_gates_the_job(spark, capsys):
+    legacy, migrated = make_reports()
+    _save(spark, legacy, "legacy_gate")
+    _save(spark, migrated, "migrated_gate")
+    _run_notebook(spark, "legacy_gate", "legacy_gate", "results_gate")             # PASS run
+    with pytest.raises(Exception, match="Report validation FAILED"):
+        _run_notebook(spark, "legacy_gate", "migrated_gate", "results_gate", fail_job="true")
+    runs = spark.table("results_gate_runs").orderBy("validated_at").collect()
+    expected = compare_reports(legacy, migrated, KEYS).summary
+    assert [r["verdict"] for r in runs] == ["PASS", "FAIL"]
+    assert runs[1]["missing_in_migrated"] == expected["missing_in_migrated"]
+    assert runs[1]["match_rate_pct"] == expected["match_rate_pct"]
     capsys.readouterr()
