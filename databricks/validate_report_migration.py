@@ -224,6 +224,104 @@ for k in keys:
 # COMMAND ----------
 
 # MAGIC %md
+# MAGIC ### Time-zone shifts, precision loss and overflow
+# MAGIC Same rules as the Python validator: missing rows that reappear as extra rows under a shifted
+# MAGIC date/time are one time-zone shift, not two problems; measures that lose decimal places or hit an
+# MAGIC integer limit are called out even when the differences are within tolerance.
+
+# COMMAND ----------
+
+INT_LIMITS = {32767: "SMALLINT", -32768: "SMALLINT", 2147483647: "INT", -2147483648: "INT"}
+DATE_LIKE = r"^\d{4}-\d{2}-\d{2}"
+drift_findings = []
+res = spark.table(results_table)
+
+
+def describe_shift(seconds):
+    sign, minutes = ("+" if seconds > 0 else "-"), abs(seconds) // 60
+    if minutes % (24 * 60) == 0:
+        days = minutes // (24 * 60)
+        return f"{sign}{days} day" + ("s" if days > 1 else "")
+    h, m = divmod(minutes, 60)
+    return f"{sign}{h}h" + (f"{m:02d}m" if m else "")
+
+
+missing_rows = res.filter("status = 'missing_in_migrated'").select(*keys)
+extra_rows = res.filter("status = 'extra_in_migrated'").select(*keys)
+n_missing, n_extra = missing_rows.count(), extra_rows.count()
+for k in (keys if n_missing and n_extra else []):
+    share = lambda df, k=k: df.agg(F.avg(F.col(k).rlike(DATE_LIKE).cast("double"))).first()[0] or 0
+    if share(missing_rows) < 0.9 or share(extra_rows) < 0.9:
+        continue
+    others = [c for c in keys if c != k]
+    a = missing_rows.select(*others, F.try_to_timestamp(F.col(k)).alias("_t_l"))
+    b = extra_rows.select(*others, F.try_to_timestamp(F.col(k)).alias("_t_m"))
+    if others:
+        pairs = a.join(b, others)
+    elif n_missing * n_extra <= 1_000_000:
+        pairs = a.crossJoin(b)
+    else:
+        continue
+    top = (pairs.select((F.col("_t_m").cast("long") - F.col("_t_l").cast("long")).alias("d")).dropna()
+           .groupBy("d").count().orderBy(F.desc("count"), "d").first())
+    if top is None:
+        continue
+    d, n = int(top["d"]), int(top["count"])
+    plausible = d != 0 and (abs(d) == 86400 or (abs(d) <= 14 * 3600 and abs(d) % 900 == 0))
+    if not plausible or n / min(n_missing, n_extra) < 0.6:
+        continue
+    shift = describe_shift(d)
+    why = ("a date cut-off or a UTC vs local-time conversion at the day boundary" if abs(d) == 86400
+           else "a time-zone conversion (UTC vs local time) in the migrated logic")
+    drift_findings.append(("high", f"'{k}' shifted by {shift} - looks like a time-zone change",
+                           f"{n} missing row(s) reappear as extra rows with {k} {shift}. These are the same rows, "
+                           f"not {n_missing} missing + {n_extra} extra: check {why}."))
+
+
+def decimals(c):
+    """Fewest decimal places that represent the value (0..10)."""
+    v = F.col(c).cast("double")
+    tol = F.lit(1e-9) * F.greatest(F.lit(1.0), F.abs(v))
+    e = F.lit(10)
+    for places in range(9, -1, -1):
+        e = F.when(F.abs(v - F.round(v, places)) <= tol, F.lit(places)).otherwise(e)
+    return F.when(v.isNotNull(), e)
+
+
+for c in measures:
+    lc, mc = f"{c}_legacy", f"{c}_migrated"
+    hit_col = (F.col("status") == "mismatch") & F.array_contains(F.split("mismatched_columns", ", "), c)
+    stats = res.agg(
+        F.max(decimals(lc)).alias("ld"), F.max(decimals(mc)).alias("md"),
+        F.sum(hit_col.cast("int")).alias("hit"),
+        *[F.sum((F.col(mc).cast("double") == lim).cast("int")).alias(f"m{i}") for i, lim in enumerate(INT_LIMITS)],
+        *[F.sum((F.col(lc).cast("double") == lim).cast("int")).alias(f"l{i}") for i, lim in enumerate(INT_LIMITS)],
+    ).first()
+    if stats["ld"] is None or stats["md"] is None:
+        continue
+    for i, (lim, name) in enumerate(INT_LIMITS.items()):
+        if stats[f"m{i}"] and not stats[f"l{i}"]:
+            drift_findings.append(("high", f"'{c}' hits the {name} limit - overflow",
+                                   f"{stats[f'm{i}']} migrated value(s) equal {lim:,}, the {name} limit, which the "
+                                   "legacy values never do. The column is too narrow - use BIGINT or DECIMAL."))
+            break
+    ld, md, hit = stats["ld"], stats["md"], stats["hit"] or 0
+    if md < ld:
+        what = (f"decimals dropped (legacy up to {ld} place(s), migrated whole numbers) - looks like a cast to "
+                "INT/BIGINT truncating values; keep a DECIMAL type" if md == 0 else
+                f"precision reduced from {ld} to {md} decimal place(s) - check the DECIMAL(p,s) scale, CAST or "
+                "ROUND in the migrated logic")
+        affected = f"{hit} row(s) differ because of it" if hit else "still within tolerance"
+        drift_findings.append(("medium" if hit else "info", f"'{c}' lost precision", f"{what} ({affected})."))
+
+for severity, title, detail in drift_findings:
+    print(f"[{severity.upper()}] {title} - {detail}")
+if not drift_findings:
+    print("No time-zone shift, precision loss or overflow found.")
+
+# COMMAND ----------
+
+# MAGIC %md
 # MAGIC ### Rows to review, with suggestions
 # MAGIC Each problem row has a `suggestion` - a likely cause worked out from its values.
 

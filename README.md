@@ -254,7 +254,7 @@ Only the summary, findings and up to 15 sample mismatch rows are sent to the API
 
 ### On Databricks
 
-Import `databricks/validate_report_migration.py` as a notebook (works on Databricks Free Edition), set the widgets to your legacy and migrated tables, and *Run all*. It has the same checks as the app: absolute and % tolerance (`rel_tolerance_pct`), column renames (`renames`, e.g. `revenue=net_revenue`), a FAIL on dropped columns, and a `suggestion` for every problem row. Results land in a Delta table you can query or chart in Databricks SQL, and every run appends a row to a run-history table (`runs_table`) for a pass-rate dashboard ([`databricks/dashboard_queries.sql`](databricks/dashboard_queries.sql)). With `fail_job = true` a FAIL verdict fails the run.
+Import `databricks/validate_report_migration.py` as a notebook (works on Databricks Free Edition), set the widgets to your legacy and migrated tables, and *Run all*. It has the same checks as the app - including time-zone shift, precision-loss and overflow findings: absolute and % tolerance (`rel_tolerance_pct`), column renames (`renames`, e.g. `revenue=net_revenue`), a FAIL on dropped columns, and a `suggestion` for every problem row. Results land in a Delta table you can query or chart in Databricks SQL, and every run appends a row to a run-history table (`runs_table`) for a pass-rate dashboard ([`databricks/dashboard_queries.sql`](databricks/dashboard_queries.sql)). With `fail_job = true` a FAIL verdict fails the run.
 
 ### Unity Catalog entitlements
 
@@ -265,9 +265,12 @@ Unity Catalog applies a table's **row filter** for whoever runs the query, so an
 
 ### Deploy as a Databricks Job (Asset Bundle)
 
+**Step-by-step on Databricks Free Edition: [docs/databricks-free-edition.md](docs/databricks-free-edition.md)** - deploy, create the sample tables (`setup_sample_tables` job), run, and query the results.
+
 ```bash
 databricks bundle validate
-databricks bundle deploy                  # dev: job prefixed with your name, schedule paused
+databricks bundle deploy                  # dev: job prefixed with your name, schedule paused (-t free on Free Edition)
+databricks bundle run setup_sample_tables # once: sample tables, a row-filtered copy, rules
 databricks bundle run report_validation   # compare reports + check entitlements; any FAIL fails the run
 databricks bundle deploy -t prod
 ```

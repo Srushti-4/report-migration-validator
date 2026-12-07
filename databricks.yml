@@ -20,9 +20,23 @@ variables:
   keys:
     description: Comma-separated key columns of the report
     default: month,region,product
+  fail_job:
+    description: '"true" = any FAIL fails the job run (deployment gate)'
+    default: "true"
 
 resources:
   jobs:
+    setup_sample_tables:
+      name: report-validation-setup-sample-tables
+      description: Run once - creates the sample report tables, a row-filtered copy, rules and simulated captures.
+      tasks:
+        - task_key: setup
+          notebook_task:
+            notebook_path: ./databricks/setup_sample_tables.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+
     report_validation:
       name: report-migration-validation
       description: >
@@ -43,7 +57,7 @@ resources:
               keys: ${var.keys}
               results_table: ${var.catalog}.${var.schema}.report_validation_results
               runs_table: ${var.catalog}.${var.schema}.report_validation_runs
-              fail_job: "true"
+              fail_job: ${var.fail_job}
 
         - task_key: check_entitlements
           notebook_task:
@@ -55,7 +69,7 @@ resources:
               captures_table: ${var.catalog}.${var.schema}.entitlement_captures
               keys: ${var.keys}
               results_table: ${var.catalog}.${var.schema}.entitlement_results
-              fail_job: "true"
+              fail_job: ${var.fail_job}
 
     # One capture job per role, each run as an identity that belongs to that group only, because
     # Unity Catalog applies the row filter for whoever runs the query. Copy this job for every role
@@ -79,6 +93,12 @@ targets:
   dev:
     mode: development
     default: true
+
+  # Databricks Free Edition: the catalog is called "workspace".
+  free:
+    mode: development
+    variables:
+      catalog: workspace
 
   prod:
     workspace:

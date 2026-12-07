@@ -2,6 +2,16 @@
 
 All notable changes to the AI Report Migration Validator.
 
+## [1.3.0] - 2026-12-07
+
+### Added
+- **Time-zone, precision and overflow rules in the Spark notebook** - the same findings as the Python
+  engine, on full-size tables; CI checks both engines report the same findings.
+- **Databricks Free Edition guide** (`docs/databricks-free-edition.md`), a `free` bundle target (catalog
+  `workspace`) and a `setup_sample_tables` job that creates the sample tables, a copy with a real Unity
+  Catalog row filter, the rules and labelled simulated captures - so the job runs out of the box.
+- `fail_job` bundle variable.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added

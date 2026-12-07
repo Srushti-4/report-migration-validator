@@ -1,6 +1,6 @@
 """AI Report Migration Validator: compare a legacy report with its migrated version and explain the differences."""
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 from .compare import ComparisonResult, compare_aggregated, compare_reports
 from .explain import ai_explanation, build_findings, to_markdown

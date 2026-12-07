@@ -7,9 +7,11 @@ import os
 import sys
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from validator.compare import compare_reports
+from validator.explain import build_findings
 from validator.sample_data import KEYS, make_reports
 
 pyspark = pytest.importorskip("pyspark")
@@ -82,7 +84,7 @@ def test_notebook_matches_pandas_engine(spark, capsys):
     assert counts == {"match": expected["matched"], "mismatch": expected["mismatched"],
                       "missing_in_migrated": expected["missing_in_migrated"],
                       "extra_in_migrated": expected["extra_in_migrated"]}
-    assert ns["passed"] is False and out.rstrip().endswith("FAIL")
+    assert ns["passed"] is False and "FAIL" in out.splitlines()
     assert f"Match rate: {expected['match_rate_pct']:.2f}%" in out
 
     # every problem row carries a suggestion; matched rows carry none
@@ -96,7 +98,7 @@ def test_notebook_passes_identical_reports(spark, capsys):
     legacy, _ = make_reports()
     _save(spark, legacy, "legacy_copy")
     ns = _run_notebook(spark, "legacy_copy", "legacy_copy", "validation_results_same")
-    assert ns["passed"] is True and capsys.readouterr().out.rstrip().endswith("PASS")
+    assert ns["passed"] is True and "PASS" in capsys.readouterr().out.splitlines()
 
 
 def test_notebook_renames_and_dropped_columns(spark, capsys):
@@ -126,4 +128,40 @@ def test_notebook_records_run_history_and_gates_the_job(spark, capsys):
     assert [r["verdict"] for r in runs] == ["PASS", "FAIL"]
     assert runs[1]["missing_in_migrated"] == expected["missing_in_migrated"]
     assert runs[1]["match_rate_pct"] == expected["match_rate_pct"]
+    capsys.readouterr()
+
+
+def test_notebook_drift_rules_match_pandas_engine(spark, capsys):
+    times = ["2025-06-01 10:00:00", "2025-06-01 12:00:00", "2025-06-02 09:15:00", "2025-06-03 18:45:00"]
+    legacy = pd.DataFrame({"order_time": times, "store": ["A", "A", "B", "B"],
+                           "price": [1.2345, 2.5, 3.125, 4.0], "units": [10.75, 20.5, 30.0, 4.0]})
+    shifted = ((pd.to_datetime(legacy["order_time"]) + pd.Timedelta(hours=5, minutes=30))
+               .dt.strftime("%Y-%m-%d %H:%M:%S"))
+    migrated = legacy.assign(order_time=shifted)
+    migrated.loc[0, "order_time"] = legacy.loc[0, "order_time"]           # one row not shifted: compared
+    migrated.loc[0, ["price", "units"]] = [1.23, 10.0]                    # 4 -> 2 decimals, cast to INT
+    migrated["price"] = migrated["price"].round(2)
+    migrated["units"] = migrated["units"].astype(int).astype(float)
+    _save(spark, legacy, "drift_legacy")
+    _save(spark, migrated, "drift_migrated")
+    ns = _run_notebook(spark, "drift_legacy", "drift_migrated", "drift_results", keys="order_time,store",
+                       tolerance="0.001")
+
+    keys = ["order_time", "store"]
+    expected = {f["title"] for f in build_findings(compare_reports(legacy, migrated, keys, abs_tol=0.001))
+                if any(w in f["title"] for w in ("shifted", "lost precision", "limit"))}
+    got = {title for _, title, _ in ns["drift_findings"]}
+    assert got == expected and any("+5h30m" in t for t in got) and len(got) == 3
+    capsys.readouterr()
+
+
+def test_notebook_reports_overflow(spark, capsys):
+    legacy, _ = make_reports()
+    migrated = legacy.copy()
+    migrated.loc[0, "revenue"] = 2147483647.0
+    legacy.loc[0, "revenue"] = 5_000_000_000.0
+    _save(spark, legacy, "of_legacy")
+    _save(spark, migrated, "of_migrated")
+    ns = _run_notebook(spark, "of_legacy", "of_migrated", "of_results")
+    assert [t for _, t, _ in ns["drift_findings"]] == ["'revenue' hits the INT limit - overflow"]
     capsys.readouterr()

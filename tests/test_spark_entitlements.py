@@ -44,6 +44,8 @@ def _save(spark, df, name):
 
 HERE = Path(__file__).resolve().parent.parent / "databricks"
 CAPTURE, CHECK = HERE / "capture_role_view.py", HERE / "check_uc_entitlements.py"
+SETUP, VALIDATE = HERE / "setup_sample_tables.py", HERE / "validate_report_migration.py"
+SAMPLES = Path(__file__).resolve().parent.parent / "sample_data"
 
 
 @pytest.fixture(scope="module")
@@ -124,4 +126,20 @@ def test_role_that_sees_nothing_is_still_captured(spark, capsys):
     row = {r["role"]: r for r in spark.table("ent3_results").collect()}["north_manager"]
     assert row["returned_rows"] == 0 and row["missing_rows"] == row["expected_rows"] > 0
     assert row["result"] == "FAIL"
+    capsys.readouterr()
+
+
+def test_setup_notebook_feeds_the_bundle_job(spark, capsys):
+    """Setup -> compare -> entitlement check, the same sequence as the bundle's jobs (minus Unity Catalog)."""
+    _run(spark, SETUP, catalog="", sample_dir=str(SAMPLES), apply_row_filter="false")
+    keys = ",".join(KEYS)
+    ns = _run(spark, VALIDATE, legacy_table="legacy_sales_report", migrated_table="migrated_sales_report",
+              keys=keys, results_table="setup_results", runs_table="setup_runs")
+    assert ns["passed"] is False and ns["counts"]["missing_in_migrated"] == 5
+    ns = _run(spark, CHECK, full_table="migrated_sales_report", rules_table="entitlement_rules",
+              captures_table="entitlement_captures", keys=keys, results_table="setup_ent_results")
+    results = {r["role"]: (r["result"], r["captured_by"]) for r in spark.table("setup_ent_results").collect()}
+    assert {k: v[0] for k, v in results.items()} == {"north_manager": "PASS", "south_manager": "FAIL",
+                                                     "finance": "FAIL"}
+    assert all(v[1] == "simulated (setup notebook)" for v in results.values())
     capsys.readouterr()
